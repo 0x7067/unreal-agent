@@ -40,7 +40,7 @@ bucket_names=(
 )
 bucket_paths=(
 	"tools/formal LAWS.bend PROOF.bend"
-	"cmd/internal/review cmd/internal/reviewcli review cmd/internal/providers/selection.go cmd/internal/providers/selection_test.go tools/review-canary docs .claude/skills/verify-unreal-review"
+	"cmd/internal/review cmd/internal/reviewcli review cmd/internal/providers/selection.go cmd/internal/providers/selection_test.go tools/review-canary .claude/skills/verify-unreal-review"
 	"cmd/unreal-agent-tui"
 	"Makefile .goreleaser.yaml .github .golangci.yml .gitattributes .dockerignore Dockerfile .gitignore cmd/unreal-agent-runner"
 	".claude/skills/verify-unreal-agent-tui"
