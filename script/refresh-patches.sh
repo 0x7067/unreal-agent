@@ -105,7 +105,8 @@ cleanup() {
 trap cleanup EXIT
 git worktree add --detach "$tmp/tree" "$pin" >/dev/null
 
-date=$(git log -1 --format=%aI "$FORK_REF")
+# Fixed to the pinned base so repeated refreshes are byte-stable.
+date=$(git show -s --format=%cI "$pin")
 mkdir -p "$root/patches"
 rm -f "$root/patches"/*.patch
 
