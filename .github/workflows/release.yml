@@ -36,7 +36,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Install pinned proof checker and verify laws before release
+      - name: Verify retained contracts and indexed historical laws before release
         env:
           BEND_NO_TELEMETRY: "1"
         run: |

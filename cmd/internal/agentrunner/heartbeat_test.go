@@ -10,8 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,17 +38,14 @@ func TestRunMainHeartbeatReleasesWaitingBashAndReplays(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	var stateMu sync.Mutex
 	started, released, finished := false, false, false
 	waitingCall := llm.ToolCall{
 		CallID: "waiting-call", Name: "Bash", Arguments: `{"command":"read value < release; printf '%s' \"$value\""}`,
 	}
 	client := &fakeClient{respond: func(_ context.Context, request llm.Request) (llm.Response, error) {
-		stateMu.Lock()
-		defer stateMu.Unlock()
 		if !started {
 			started = true
-			return llm.Response{Stop: llm.StopComplete, Output: []llm.Item{{Type: llm.ItemToolCall, Data: waitingCall}}}, nil
+			return llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: waitingCall}}}, nil
 		}
 		for _, item := range request.Input {
 			if item.Type != llm.ItemToolResult {
@@ -62,7 +59,7 @@ func TestRunMainHeartbeatReleasesWaitingBashAndReplays(t *testing.T) {
 				return llm.Response{}, fmt.Errorf("unexpected Bash result: %s", result.Output[0].Value)
 			}
 			finished = true
-			return llm.Response{Stop: llm.StopComplete}, nil
+			return llm.Response{}, nil
 		}
 		if heartbeatMessageCount(request) == 0 {
 			return llm.Response{}, errors.New("waiting turn has no heartbeat")
@@ -73,7 +70,7 @@ func TestRunMainHeartbeatReleasesWaitingBashAndReplays(t *testing.T) {
 			}
 			released = true
 		}
-		return llm.Response{Stop: llm.StopComplete}, nil
+		return llm.Response{}, nil
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -94,12 +91,9 @@ func TestRunMainHeartbeatReleasesWaitingBashAndReplays(t *testing.T) {
 		&stdout, &stderr, testConfig(client)); code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
 	}
-	stateMu.Lock()
 	if !released || !finished {
-		stateMu.Unlock()
 		t.Fatal("heartbeat did not release Bash and deliver its result")
 	}
-	stateMu.Unlock()
 	heartbeats := 0
 	decoder := jsontext.NewDecoder(&stdout)
 	for {
@@ -120,23 +114,16 @@ func TestRunMainHeartbeatReleasesWaitingBashAndReplays(t *testing.T) {
 				t.Fatal(err)
 			}
 			if control.Mode == inbox.Heartbeat {
-				encoded, ok := strings.CutPrefix(control.Reason, "Heartbeat: waited 0.01 seconds for tool calls.\nPending (execution phase unconfirmed): ")
+				encoded, ok := strings.CutPrefix(control.Reason, "Heartbeat: waited 0.01 seconds for tool calls.\nRunning: ")
 				if !ok {
 					t.Fatalf("heartbeat reason = %q", control.Reason)
 				}
-				encoded, summary, ok := strings.Cut(encoded, "\nActivity observations: ")
-				if !ok || !strings.Contains(summary, "Live supervision snapshot") || !strings.Contains(summary, "in_process_operation_envelopes") {
-					t.Fatalf("missing live observations: %q", control.Reason)
-				}
-				var calls []struct{ CallID, Name string }
+				var calls []llm.ToolCall
 				if err := json.Unmarshal([]byte(encoded), &calls); err != nil {
 					t.Fatal(err)
 				}
-				if len(calls) != 1 || calls[0].CallID != waitingCall.CallID || calls[0].Name != waitingCall.Name {
-					t.Fatalf("heartbeat pending call identities=%+v", calls)
-				}
-				if strings.Contains(control.Reason, "Arguments") || strings.Contains(control.Reason, "read value < release") {
-					t.Fatalf("heartbeat leaked raw arguments: %q", control.Reason)
+				if !slices.Equal(calls, []llm.ToolCall{waitingCall}) {
+					t.Fatalf("heartbeat tool calls = %#v, want %#v", calls, waitingCall)
 				}
 				heartbeats++
 			}
@@ -149,7 +136,7 @@ func TestRunMainHeartbeatReleasesWaitingBashAndReplays(t *testing.T) {
 		if got := heartbeatMessageCount(request); got != heartbeats {
 			return llm.Response{}, fmt.Errorf("replayed heartbeat messages = %d, want %d", got, heartbeats)
 		}
-		return llm.Response{Stop: llm.StopComplete}, nil
+		return llm.Response{}, nil
 	}}
 	if code := RunMain(ctx, args, getenv, func() []string { return nil },
 		strings.NewReader(`{"prompt":"summarize","session_id":"heartbeat-session"}`),
@@ -177,7 +164,7 @@ func heartbeatMessageCount(request llm.Request) int {
 	for _, item := range request.Input {
 		if item.Type == llm.ItemMessage {
 			message := item.Data.(llm.Message)
-			if message.Role == llm.RoleUser && strings.HasPrefix(message.Text, "Heartbeat: waited 0.01 seconds for tool calls.\nPending (execution phase unconfirmed): ") {
+			if message.Role == llm.RoleUser && strings.HasPrefix(message.Text, "Heartbeat: waited 0.01 seconds for tool calls.\nRunning: ") {
 				count++
 			}
 		}

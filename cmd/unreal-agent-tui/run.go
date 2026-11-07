@@ -2,66 +2,53 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
+	"time"
 	"uuid"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/unreallabsai/unreal-agent/cmd/internal/agentrunner"
 	"github.com/unreallabsai/unreal-agent/cmd/internal/providers"
-	"github.com/unreallabsai/unreal-agent/cmd/internal/subagent"
-	"github.com/unreallabsai/unreal-agent/cmd/internal/workerhost"
-	"github.com/unreallabsai/unreal-agent/cmd/internal/workerproto"
 	"github.com/unreallabsai/unreal-agent/cmd/internal/xdgpath"
 	"github.com/unreallabsai/unreal-agent/cmd/unreal-agent-tui/internal/reasoning"
+	"github.com/unreallabsai/unreal-agent/cmd/unreal-agent-tui/internal/runcontrol"
+	"github.com/unreallabsai/unreal-agent/harness/contextbuilder"
+	"github.com/unreallabsai/unreal-agent/harness/coordinator"
 	"github.com/unreallabsai/unreal-agent/harness/inbox"
 	"github.com/unreallabsai/unreal-agent/harness/llm"
 	"github.com/unreallabsai/unreal-agent/harness/llm/responsesapi"
 	"github.com/unreallabsai/unreal-agent/harness/operation"
 	"github.com/unreallabsai/unreal-agent/harness/session"
+	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
+	"github.com/unreallabsai/unreal-agent/harness/sessionstore/localfile"
 	"github.com/unreallabsai/unreal-agent/harness/settings"
-	"github.com/unreallabsai/unreal-agent/harness/taskgraph"
 	"github.com/unreallabsai/unreal-agent/harness/tool"
 	"github.com/unreallabsai/unreal-agent/harness/tool/bash"
-	toolsubagent "github.com/unreallabsai/unreal-agent/harness/tool/subagent"
-	tooltaskgraph "github.com/unreallabsai/unreal-agent/harness/tool/taskgraph"
 	"github.com/unreallabsai/unreal-agent/harness/tool/viewimage"
 )
 
 type options struct {
 	provider, model, effort, baseURL string
-	version, setup, loadDotEnv       bool
+	version, setup                   bool
 	modelExplicit, effortExplicit    bool
 	maxAttempts                      int
-	subagents                        bool
 	theme                            theme
-	workerExecutable, sessionID      string
 }
 
 const defaultTheme = "turbo-vision"
 const defaultCodexModel = "gpt-6.1-sol"
 
 func parseOptions(args []string, getenv func(string) string, output io.Writer) (options, error) {
-	return parseOptionsWithLoader(args, getenv, output, nil)
-}
-
-// The loader runs only after flags have been parsed, never for help/version.
-func parseOptionsWithLoader(args []string, getenv func(string) string, output io.Writer, loadEnvironment func() error) (options, error) {
 	var opts options
 	var themeName string
 	flags := flag.NewFlagSet("unreal-agent-tui", flag.ContinueOnError)
 	flags.SetOutput(output)
-	flags.BoolVar(&opts.loadDotEnv, "load-dotenv", false, "trust and load workspace .env (may change credential destinations)")
-	flags.StringVar(&opts.workerExecutable, "worker-executable", "", "trusted executable path to use for explicit /reload (never selected from workspace config)")
-	flags.StringVar(&opts.sessionID, "session", "", "resume this session ID after restarting the frontend")
 	flags.BoolVar(&opts.version, "version", false, "print version")
 	flags.BoolVar(&opts.setup, "setup", false, "choose and remember Codex model and reasoning settings")
 	flags.StringVar(&opts.provider, "provider", getenv("UNREAL_HARNESS_LLM_PROVIDER"), "provider name (default use saved choice or discover Codex subscription)")
@@ -69,7 +56,6 @@ func parseOptionsWithLoader(args []string, getenv func(string) string, output io
 	flags.StringVar(&opts.effort, "effort", getenv("UNREAL_HARNESS_LLM_REASONING_EFFORT"), strings.Join(reasoning.Choices(), ", ")+" (default high for Codex, medium otherwise)")
 	flags.StringVar(&opts.baseURL, "base-url", getenv("UNREAL_HARNESS_LLM_BASE_URL"), "API endpoint override")
 	flags.IntVar(&opts.maxAttempts, "max-attempts", responsesapi.DefaultMaxAttempts, fmt.Sprintf("request attempts (default %d)", responsesapi.DefaultMaxAttempts))
-	flags.BoolVar(&opts.subagents, "subagents", true, "let the agent start subagents with the Agent tool")
 	flags.StringVar(&themeName, "theme", defaultTheme, "palette name or JSON path (default "+defaultTheme+")")
 	flags.Usage = func() { printHelp(flags, output) }
 	if err := flags.Parse(args); err != nil {
@@ -80,41 +66,6 @@ func parseOptionsWithLoader(args []string, getenv func(string) string, output io
 	}
 	if flags.NArg() != 0 {
 		return opts, errors.New("unexpected positional arguments; send prompts inside the TUI")
-	}
-	if opts.loadDotEnv && loadEnvironment != nil {
-		if err := loadEnvironment(); err != nil {
-			return opts, err
-		}
-		// Refresh environment defaults after explicit opt-in, preserving CLI flags.
-		explicit := make(map[string]bool)
-		flags.Visit(func(option *flag.Flag) { explicit[option.Name] = true })
-		for _, item := range []struct {
-			flag, env string
-			value     *string
-		}{
-			{"provider", "UNREAL_HARNESS_LLM_PROVIDER", &opts.provider},
-			{"model", "UNREAL_HARNESS_LLM_MODEL", &opts.model},
-			{"effort", "UNREAL_HARNESS_LLM_REASONING_EFFORT", &opts.effort},
-			{"base-url", "UNREAL_HARNESS_LLM_BASE_URL", &opts.baseURL},
-		} {
-			if !explicit[item.flag] {
-				*item.value = getenv(item.env)
-			}
-		}
-	}
-	if opts.sessionID != "" {
-		for _, c := range opts.sessionID {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
-				return opts, errors.New("session ID must contain only ASCII letters, digits, or hyphens")
-			}
-		}
-	}
-	if opts.workerExecutable != "" {
-		var err error
-		opts.workerExecutable, err = filepath.Abs(opts.workerExecutable)
-		if err != nil {
-			return opts, fmt.Errorf("resolve trusted worker executable: %w", err)
-		}
 	}
 	opts.modelExplicit = strings.TrimSpace(opts.model) != ""
 	opts.effortExplicit = strings.TrimSpace(opts.effort) != ""
@@ -163,27 +114,8 @@ func parseOptionsWithLoader(args []string, getenv func(string) string, output io
 	return opts, err
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, output io.Writer) (err error) {
-	// Attach is dispatched before provider defaults, dotenv, preferences, login,
-	// skills or worker startup. It may only connect to an explicitly owned host.
-	if len(args) > 0 && args[0] == "attach" {
-		return runAttached(ctx, args[1:], getenv, output)
-	}
-
-	var environment io.Closer
-	defer func() {
-		if environment != nil {
-			err = errors.Join(err, environment.Close())
-		}
-	}()
-	opts, err := parseOptionsWithLoader(args, getenv, output, func() error {
-		workingDirectory, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		environment, err = agentrunner.LoadDotEnv(filepath.Join(workingDirectory, ".env"))
-		return err
-	})
+func run(ctx context.Context, args []string, getenv func(string) string, output io.Writer) error {
+	opts, err := parseOptions(args, getenv, output)
 	if err != nil {
 		return err
 	}
@@ -222,13 +154,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 		}
 		return err
 	}
-	// Preserve provider/login validation before the startup dialog, but execution
-	// belongs exclusively to the resident worker, not this retained frontend.
-	if err := client.Close(); err != nil {
-		return err
-	}
-	settingsPath := filepath.Join(configDirectory, "settings.json")
-	modelSettings, err := settings.Load(settingsPath)
+	defer func() { _ = client.Close() }()
+	modelSettings, err := settings.Load(filepath.Join(configDirectory, "settings.json"))
 	if err != nil {
 		return fmt.Errorf("load model settings: %w", err)
 	}
@@ -268,154 +195,103 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	if err != nil {
 		return err
 	}
-	if opts.sessionID == "" {
-		opts.sessionID = uuid.New().String()
+	store, err := localfile.New(directory)
+	if err != nil {
+		return err
 	}
-	id := session.ID(opts.sessionID)
+	id := session.ID(uuid.New().String())
+	snapshot, err := store.Create(ctx, id)
+	if err != nil {
+		return err
+	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
+	inputs, err := inbox.New(runCtx, nil)
+	if err != nil {
+		return err
+	}
+	settingsPayload, err := json.Marshal(inbox.ControlMessage{
+		Mode:       inbox.UpdateSettings,
+		Parameters: inbox.Settings{Model: opts.model, CompactionThreshold: new(selectedModel.CompactionThreshold), ReasoningEffort: llm.ReasoningEffort(opts.effort)},
+	})
+	if err != nil {
+		return err
+	}
+	if err := inputs.Submit(runCtx, inbox.Input{
+		ID: inbox.ID(uuid.New().String()), Kind: inbox.InputControl, Payload: settingsPayload,
+	}); err != nil {
+		return err
+	}
+	operations := operation.NewLocalOperationManager(runCtx)
+	defer func() {
+		cancel()
+		for range operations.Updates() {
+		}
+	}()
 	shell := strings.TrimSpace(getenv("SHELL"))
 	if shell == "" {
 		shell = "/bin/sh"
 	}
+	operationDirectory := filepath.Join(directory, "operations", string(id))
+	if err := os.MkdirAll(operationDirectory, 0o700); err != nil {
+		return err
+	}
 	skills, skillErrors := tool.DiscoverSkills(filepath.Join(workspace, ".harness", "skills"))
-	// Definitions and skill metadata are enough for rendering. Never launch
-	// supervisors, operation managers, shell tools, or graph runtimes in the UI.
-	registry := newUIRegistry(opts.subagents, len(skills) > 0)
+	enabled := []string{tool.BashName, tool.ViewImageName}
+	if len(skills) > 0 {
+		enabled = append(enabled, tool.SkillUseName)
+	}
+	registry := tool.NewRegistry(tool.StaticTranslators{
+		Bash:      bash.New(bash.Config{Shell: shell, Directory: workspace, BaseDirectory: operationDirectory}),
+		ViewImage: viewimage.New(viewimage.Config{Directory: workspace}),
+	}, enabled...)
 	for _, skill := range skills {
 		if _, err := registry.RegisterSkill(skill); err != nil {
 			return fmt.Errorf("register skill %q: %w", skill.Name, err)
 		}
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("resolve worker executable: %w", err)
+	builder := contextbuilder.NewBuilder(skills...)
+	builder.SetSystemPrompt("Before starting long-running tools, give the user one brief progress update in the same response as the tool calls. Do not repeat waiting messages.")
+	builder.SetModel(selectedModel)
+	for _, definition := range registry.StaticDefinitions() {
+		builder.AddTool(definition.Tool)
 	}
-	var candidate []string
-	if opts.workerExecutable != "" {
-		candidate = []string{opts.workerExecutable, "worker"}
-	}
-	budget, operationLimit, err := configuredBudgets(getenv)
-	if err != nil {
-		return fmt.Errorf("operation budgets: %w", err)
-	}
-	events := newWorkerEvents(runCtx)
-	host, err := workerhost.Start(runCtx, workerhost.Config{
-		Command: []string{executable, "worker"}, Candidate: candidate,
-		Bootstrap: workerproto.Bootstrap{
-			SessionID: id, Directory: directory, Workspace: workspace,
-			Budget: budget, MaxOperations: operationLimit,
-			Provider: opts.provider, BaseURL: opts.baseURL, Model: selectedModel,
-			MaxAttempts: opts.maxAttempts, Shell: shell, Subagents: opts.subagents,
-			SystemPrompt: "Before starting long-running tools, give the user one brief progress update in the same response as the tool calls. Do not repeat waiting messages.",
-		},
-		OnItem: events.item, OnStatus: events.status, Stderr: os.Stderr,
+	current := coordinator.New(coordinator.Dependencies{
+		SessionID: id, Restored: sessionstore.ResumeState{Snapshot: snapshot}, Sessions: store,
+		Inbox: inputs, Operations: operations, Tools: registry, ContextBuilder: builder, LLM: client,
+		ToolHeartbeatInterval: 10 * time.Minute,
 	})
-	if err != nil {
-		return err
-	}
-	submissions := newSubmissionQueue(runCtx)
-	defer func() {
-		submissions.Cancel()
-		// The terminal is cooked again once the program has exited, so a second
-		// Ctrl+C arrives as SIGINT here. Register only now: a signal that already
-		// ended the program must not also skip the graceful worker stop.
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(signals)
-		err = errors.Join(err, shutdown(host, submissions.Wait, signals, os.Stderr, defaultShutdownTiming))
-	}()
-	ui := newModel(runCtx, host, registry, workspace, directory, opts)
-	ui.review = newReviewSetup(opts, directory, append(os.Environ(), "UNREAL_HARNESS_LLM_PROVIDER="+opts.provider, "UNREAL_HARNESS_LLM_BASE_URL="+opts.baseURL))
-	ui.submissionQueue = submissions
-	ui.workerEvents = events
+	ui := newModel(runCtx, inputs, registry, workspace, directory, opts)
+	ui.review = newReviewSetup(opts, directory, string(id), append(os.Environ(), "UNREAL_HARNESS_LLM_PROVIDER="+opts.provider, "UNREAL_HARNESS_LLM_BASE_URL="+opts.baseURL))
 	for _, err := range skillErrors {
 		ui.append("Skill error", err.Error())
 	}
 	screen := &mouseScreen{model: ui}
 	program := tea.NewProgram(screen,
 		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(outputTTY), tea.WithFilter(screen.filter))
+	observer := store.AddObserver(func(_ session.ID, item sessionstore.Item) { program.Send(item) })
+	defer store.RemoveObserver(observer)
+	done := make(chan error, 1)
+	go func() {
+		err := current.Run(runCtx)
+		cancel()
+		done <- err
+		close(done)
+		program.Send(runEnded{err: err})
+	}()
 	_, uiErr := program.Run()
+	reviewDone := screen.reviewDone
+	stopCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	runErr := runcontrol.Stop(stopCtx, inputs, done, "Unreal Agent exited")
+	cancel()
+	if reviewDone != nil {
+		<-reviewDone
+	}
+	for range done {
+	}
 	if ctx.Err() != nil || errors.Is(uiErr, tea.ErrProgramKilled) {
 		uiErr = nil
 	}
-	return uiErr
-}
-
-// newUIRegistry describes capabilities without constructing executable runtimes.
-func newUIRegistry(subagents, hasSkills bool) tool.Registry {
-	enabled := []string{tool.BashName, tool.ViewImageName, tool.TaskGraphName}
-	if hasSkills {
-		enabled = append(enabled, tool.SkillUseName)
-	}
-	if subagents {
-		enabled = append(enabled, tool.AgentName, tool.SendMessageName, tool.AgentControlName)
-	}
-	// These inert translators only decode worker-owned operation state here.
-	// Do not construct execution runtimes or submit work in the frontend.
-	return tool.NewRegistry(tool.StaticTranslators{
-		Bash:         bash.New(bash.Config{}),
-		ViewImage:    viewimage.New(viewimage.Config{}),
-		Agent:        toolsubagent.NewAgent(),
-		SendMessage:  toolsubagent.NewSendMessage(),
-		AgentControl: toolsubagent.NewAgentControl(),
-		TaskGraph:    tooltaskgraph.New(),
-	}, enabled...)
-}
-
-// newTaskOperations connects the same registry capabilities to graph and direct work.
-func newTaskOperations(ctx context.Context, workspace, operationDirectory, shell string, inputs inbox.Writer, hasSkills bool, newAgentHandlers func(context.Context) ([]operation.RemoteJobHandler, error)) (tool.Registry, operation.Manager, error) {
-	enabled := []string{tool.BashName, tool.ViewImageName, tool.TaskGraphName}
-	if hasSkills {
-		enabled = append(enabled, tool.SkillUseName)
-	}
-	translators := tool.StaticTranslators{
-		Bash:      bash.New(bash.Config{Shell: shell, Directory: workspace, BaseDirectory: operationDirectory}),
-		ViewImage: viewimage.New(viewimage.Config{Directory: workspace}), TaskGraph: tooltaskgraph.New(),
-	}
-	var remoteJobs []operation.RemoteJobHandler
-	if newAgentHandlers != nil {
-		enabled = append(enabled, tool.AgentName, tool.SendMessageName, tool.AgentControlName)
-		translators.Agent, translators.SendMessage = toolsubagent.NewAgent(), toolsubagent.NewSendMessage()
-		handlers, err := newAgentHandlers(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		remoteJobs = append(remoteJobs, handlers...)
-	}
-	registry := tool.NewRegistry(translators, enabled...)
-	_, allowBash := registry.Resolve(tool.BashName)
-	runtime, err := taskgraph.New(ctx, taskgraph.Config{Workspace: workspace, Shell: shell, BaseDirectory: operationDirectory, Inbox: inputs, AllowBash: allowBash, NewAgentHandlers: newAgentHandlers})
-	if err != nil {
-		return nil, nil, err
-	}
-	remoteJobs = append(remoteJobs, runtime.Handlers()...)
-	return registry, operation.NewLocalOperationManagerWithOptions(ctx, operation.LocalOperationManagerOptions{OutputDirectory: operationDirectory}, remoteJobs...), nil
-}
-
-// newSubagentFactory captures child configuration and a single caller-owned log.
-// Each call creates a supervisor whose channels belong to its operation manager.
-func newSubagentFactory(opts options, directory, workspace, operationDirectory string, inputs inbox.Writer) (func(context.Context) ([]operation.RemoteJobHandler, error), *os.File, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolve subagent executable: %w", err)
-	}
-	stderr, err := os.OpenFile(filepath.Join(operationDirectory, "subagents.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open subagent log: %w", err)
-	}
-	config := subagent.Config{
-		Command:          []string{executable, "agent-runner"},
-		Env:              append(os.Environ(), "UNREAL_HARNESS_LLM_PROVIDER="+opts.provider, "UNREAL_HARNESS_LLM_BASE_URL="+opts.baseURL, "UNREAL_HARNESS_LLM_MAX_ATTEMPTS="+strconv.Itoa(opts.maxAttempts)),
-		SessionDirectory: directory, Workspace: workspace, Model: opts.model, ThinkingLevel: opts.effort, Inbox: inputs, Stderr: stderr,
-		DisallowedTools: []string{tool.AgentName, tool.TaskGraphName},
-	}
-	factory := func(ctx context.Context) ([]operation.RemoteJobHandler, error) {
-		supervisor, err := subagent.New(ctx, config)
-		if err != nil {
-			return nil, err
-		}
-		return supervisor.Handlers(), nil
-	}
-	return factory, stderr, nil
+	return errors.Join(runErr, uiErr)
 }

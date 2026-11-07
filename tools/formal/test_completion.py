@@ -87,9 +87,19 @@ class GoInventoryTests(unittest.TestCase):
         self.assertFalse(report['complete'])
         self.assertEqual(report['whole_implementation_refinement_proofs'], 0)
 
+    def test_historical_manifest_is_not_an_active_source_contract(self):
+        self.write('pkg/a.go', 'package pkg\nfunc actual() {}\n')
+        self.write('tools/formal/models/history/enums/source_ast.json', json.dumps([{
+            'file': 'deleted/feature.go', 'name': 'historical', 'receiver': '',
+            'classification': 'source-linked-restricted-semantics'}]))
+        report = completion.inspect(self.root)
+        self.assertEqual(report['registered_restricted_semantics_contracts'], 0)
+        self.assertEqual(report['unresolved'], ['pkg/a.go::actual'])
+        self.assertFalse(report['complete'])
+
     def test_missing_source_contract_declaration_refused(self):
         self.write('pkg/a.go', 'package pkg\nfunc actual() {}\n')
-        self.write('docs/formal/implementation/enums/source_ast.json', json.dumps([{
+        self.write('tools/formal/models/implementation/enums/source_ast.json', json.dumps([{
             'file':'pkg/a.go', 'name':'imaginary', 'receiver':'',
             'classification':'source-linked-restricted-semantics'}]))
         with self.assertRaisesRegex(ValueError, 'missing/duplicate'):
@@ -97,7 +107,7 @@ class GoInventoryTests(unittest.TestCase):
 
     def test_registered_contract_is_not_whole_implementation_proof(self):
         self.write('pkg/a.go', 'package pkg\nfunc actual() {}\n')
-        self.write('docs/formal/implementation/enums/source_ast.json', json.dumps([{
+        self.write('tools/formal/models/implementation/enums/source_ast.json', json.dumps([{
             'file':'pkg/a.go', 'name':'actual', 'receiver':'',
             'classification':'source-linked-restricted-semantics'}]))
         report = completion.inspect(self.root)

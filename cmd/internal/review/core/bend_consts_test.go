@@ -20,7 +20,7 @@ func specFile(t *testing.T, name string) string {
 	dir := wd
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return filepath.Join(dir, "docs", "formal", "review", "spec", name)
+			return filepath.Join(dir, "tools", "formal", "models", "review", "spec", name)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

@@ -20,7 +20,7 @@ func TestLawsClassified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("locate module root: %v", err)
 	}
-	lawsSrc, err := os.ReadFile(filepath.Join(root, "docs", "formal", "review", "LAWS.bend"))
+	lawsSrc, err := os.ReadFile(filepath.Join(root, "tools", "formal", "models", "review", "LAWS.bend"))
 	if err != nil {
 		t.Fatalf("read LAWS.bend: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestLawsClassified(t *testing.T) {
 		t.Fatal("LAWS.bend: found no laws")
 	}
 
-	witnessed, modelOnly := parseManifest(t, filepath.Join(root, "docs", "formal", "review", "spec", "witnesses.txt"))
+	witnessed, modelOnly := parseManifest(t, filepath.Join(root, "tools", "formal", "models", "review", "spec", "witnesses.txt"))
 
 	seen := map[string]string{}
 	for law, test := range witnessed {

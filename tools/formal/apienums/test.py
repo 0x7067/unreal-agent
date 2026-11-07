@@ -46,7 +46,7 @@ class APIEnums(unittest.TestCase):
             for name in ('types.gen.go', 'generate.go'):
                 shutil.copyfile(ROOT / directory.relative_to(self.root) / name, directory / name)
         shutil.copytree(ROOT / DEST, self.root / DEST)
-        semantics = Path('docs/formal/implementation/enums/semantics.bend')
+        semantics = Path('tools/formal/models/implementation/enums/semantics.bend')
         (self.root / semantics).parent.mkdir(parents=True)
         shutil.copyfile(ROOT / semantics, self.root / semantics)
 

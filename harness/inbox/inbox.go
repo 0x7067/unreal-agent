@@ -49,46 +49,17 @@ func (input Input) Validate() error {
 type ControlMode string
 
 const (
-	InvokeTool             ControlMode = "invoke_tool"
-	ToolInvocationFinished ControlMode = "tool_invocation_finished"
-	StopHard               ControlMode = "hard"
-	StopWhenIdle           ControlMode = "when_idle"
-	Heartbeat              ControlMode = "heartbeat"
-	UpdateSettings         ControlMode = "settings"
-	Compact                ControlMode = "compact"
-	CompactionDisabled     ControlMode = "compaction_disabled"
-	SetCompactionPolicy    ControlMode = "compaction_policy"
+	StopHard       ControlMode = "hard"
+	StopWhenIdle   ControlMode = "when_idle"
+	Heartbeat      ControlMode = "heartbeat"
+	UpdateSettings ControlMode = "settings"
 )
-
-// CompactionPolicy is recorded before the first summary request so the retry
-// bound survives replay, including a restart with different dependencies.
-type CompactionPolicy struct {
-	FailureLimit int
-}
 
 type Settings struct {
 	Model               string              `json:",omitzero"`
 	CompactionThreshold *int64              `json:",omitzero"`
 	MaxOutputTokens     *int64              `json:",omitzero"`
 	ReasoningEffort     llm.ReasoningEffort `json:",omitzero"`
-}
-
-// ToolInvocation requests a registered structural control without a model turn.
-// Scoped TaskGraph interventions and AgentControl are admitted; ordinary execution
-// still uses model tool calls.
-type ToolInvocation struct {
-	Scope string `json:",omitzero"` // Host incarnation/generation; required for graph interventions.
-	Call  llm.ToolCall
-}
-
-// ToolInvocationResult is emitted only after an operation checkpoint is durable.
-// A completed stop operation may acknowledge a request, not descendant drain.
-type ToolInvocationResult struct {
-	InputID ID
-	CallID  string
-	Status  string
-	Text    string
-	Error   string
 }
 
 type ControlMessage struct {
@@ -110,92 +81,11 @@ func (input Input) DecodeControlMessage() (ControlMessage, error) {
 		return ControlMessage{}, fmt.Errorf("decode control message: %w", err)
 	}
 	request := ControlMessage{Mode: envelope.Mode, Reason: envelope.Reason}
-	if request.Mode != CompactionRequest && request.Mode != ModelRequest && request.Mode != UpdateSettings && request.Mode != SetCompactionPolicy && request.Mode != InvokeTool && request.Mode != ToolInvocationFinished && request.Mode != AbortForeground && request.Mode != ForegroundAbortFinished && request.Mode != ShutdownSession && request.Mode != SessionShutdownFinished && request.Mode != ExecutionDrained && len(envelope.Parameters) != 0 {
+	if request.Mode != UpdateSettings && len(envelope.Parameters) != 0 {
 		return ControlMessage{}, fmt.Errorf("control mode %q does not accept parameters", request.Mode)
 	}
 	switch request.Mode {
-	case CompactionRequest:
-		if len(request.Reason) > 2048 {
-			return ControlMessage{}, fmt.Errorf("compaction request reason exceeds 2048 bytes")
-		}
-		value, err := decodeCompactionRequest(envelope.Parameters)
-		if err != nil {
-			return ControlMessage{}, err
-		}
-		request.Parameters = value
-	case ModelRequest:
-		if len(request.Reason) > 2048 {
-			return ControlMessage{}, fmt.Errorf("model request reason exceeds 2048 bytes")
-		}
-		value, err := decodeModelRequest(envelope.Parameters)
-		if err != nil {
-			return ControlMessage{}, err
-		}
-		request.Parameters = value
-	case ShutdownSession, SessionShutdownFinished, ExecutionDrained:
-		value, err := decodeOwnedLifecycle(request.Mode, envelope.Parameters)
-		if err != nil {
-			return ControlMessage{}, err
-		}
-		request.Parameters = value
-	case AbortForeground:
-		value, err := decodeForegroundAbort(envelope.Parameters)
-		if err != nil {
-			return ControlMessage{}, err
-		}
-		request.Parameters = value
-	case ForegroundAbortFinished:
-		value, err := decodeForegroundAbortResult(envelope.Parameters)
-		if err != nil {
-			return ControlMessage{}, err
-		}
-		request.Parameters = value
-	case InvokeTool:
-		var invocation ToolInvocation
-		if err := json.Unmarshal(envelope.Parameters, &invocation, json.RejectUnknownMembers(true)); err != nil {
-			return ControlMessage{}, fmt.Errorf("decode tool invocation: %w", err)
-		}
-		if (invocation.Call.Name != "AgentControl" && invocation.Call.Name != "TaskGraph") || strings.TrimSpace(invocation.Call.CallID) == "" || len(invocation.Call.CallID) > 128 || len(invocation.Call.Arguments) > 64<<10 {
-			return ControlMessage{}, fmt.Errorf("invalid structural AgentControl invocation")
-		}
-		if !jsontext.Value(invocation.Call.Arguments).IsValid() {
-			return ControlMessage{}, fmt.Errorf("invalid structural control arguments JSON")
-		}
-		if len(invocation.Scope) > 256 || invocation.Scope != "" && strings.TrimSpace(invocation.Scope) == "" {
-			return ControlMessage{}, fmt.Errorf("invalid intervention scope")
-		}
-		if invocation.Call.Name == "TaskGraph" || invocation.Scope != "" {
-			if invocation.Scope == "" {
-				return ControlMessage{}, fmt.Errorf("graph intervention requires runtime scope")
-			}
-			if err := validateInterventionCall(invocation); err != nil {
-				return ControlMessage{}, err
-			}
-		}
-		request.Parameters = invocation
-	case ToolInvocationFinished:
-		var result ToolInvocationResult
-		if err := json.Unmarshal(envelope.Parameters, &result, json.RejectUnknownMembers(true)); err != nil {
-			return ControlMessage{}, fmt.Errorf("decode tool invocation result: %w", err)
-		}
-		if result.InputID == "" || result.CallID == "" || (result.Status != "completed" && result.Status != "failed" && result.Status != "canceled") || len(result.Text) > 4096 || len(result.Error) > 2048 {
-			return ControlMessage{}, fmt.Errorf("invalid structural control result")
-		}
-		request.Parameters = result
-	case StopHard, StopWhenIdle, Compact:
-	case CompactionDisabled:
-		if strings.TrimSpace(request.Reason) == "" {
-			return ControlMessage{}, fmt.Errorf("compaction disabled reason is empty")
-		}
-	case SetCompactionPolicy:
-		var policy CompactionPolicy
-		if err := json.Unmarshal(envelope.Parameters, &policy, json.RejectUnknownMembers(true)); err != nil {
-			return ControlMessage{}, fmt.Errorf("decode compaction policy: %w", err)
-		}
-		if policy.FailureLimit <= 0 {
-			return ControlMessage{}, fmt.Errorf("compaction failure limit must be positive")
-		}
-		request.Parameters = policy
+	case StopHard, StopWhenIdle:
 	case Heartbeat:
 		if request.Reason == "" {
 			return ControlMessage{}, fmt.Errorf("heartbeat reason is empty")

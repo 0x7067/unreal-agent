@@ -154,11 +154,11 @@ func TestShellDetailBoundsRawCaptureAndKeepsPaths(t *testing.T) {
 
 func TestShellDetailInstalledFromToolStatus(t *testing.T) {
 	m := toolsModel(t, defaultTheme, 160, 50, 0)
-	m.registry = newUIRegistry(true, true)
+	m.registry = tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)
 	key := callKey{"turn", "call"}
 	m.card(key).name = "Bash"
 	state, err := json.Marshal(operation.ShellState{
-		Result:  &operation.ShellResult{Out: "\x1b[32mworker colored\x1b[0m", Err: "worker stderr", ExitCode: 7},
+		Result:  &operation.ShellResult{Out: "\x1b[32mshell colored\x1b[0m", Err: "shell stderr", ExitCode: 7},
 		OutPath: "/run/out", ErrPath: "/run/err",
 	})
 	if err != nil {
@@ -174,9 +174,9 @@ func TestShellDetailInstalledFromToolStatus(t *testing.T) {
 	}
 	m.openTool(0)
 	got := m.details.GetContent()
-	for _, want := range []string{"\x1b[32mworker colored", "Stderr:", "Exit code: 7", "Full stdout: /run/out", "Full stderr: /run/err"} {
+	for _, want := range []string{"\x1b[32mshell colored", "Stderr:", "Exit code: 7", "Full stdout: /run/out", "Full stderr: /run/err"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in rendered worker result: %q", want, got)
+			t.Errorf("missing %q in rendered shell result: %q", want, got)
 		}
 	}
 }

@@ -24,12 +24,7 @@ var targets = []target{
 	{"primitive_completed", "harness/operation/local_manager.go", "localPrimitiveCompleted", ""},
 	{"remote_transition", "harness/operation/remote_job_handler.go", "validRemoteJobStatusTransition", ""},
 	{"coordinator_terminal", "harness/coordinator/loop.go", "operationIsTerminal", ""},
-	{"taskgraph_terminal", "harness/taskgraph/runtime.go", "terminal", ""},
-	{"shell_output", "harness/taskgraph/runtime.go", "shellOutputPhase", ""},
-	{"activity_terminal", "cmd/internal/subagent/activity.go", "activityTerminal", ""},
 	{"stored_terminal", "harness/sessionstore/localfile/state.go", "terminalOperationStatus", ""},
-	{"worker_terminal", "cmd/internal/workerruntime/run.go", "terminal", ""},
-	{"workload_terminal", "cmd/internal/workerruntime/workload_registry.go", "terminalOperation", ""},
 	{"reasoning_valid", "harness/llm/model.go", "Valid", "ReasoningEffort"},
 }
 
@@ -499,36 +494,7 @@ func (e *extractor) extract(t target) result {
 			}
 		}
 		typ := f.Type
-		if t.ID == "workload_terminal" {
-			dir, tn := e.named(s, typ)
-			if tn != "Operation" {
-				fail("expected value Operation")
-			}
-			ts, td := e.typeDecl(dir, tn)
-			st, ok := td.Type.(*ast.StructType)
-			if !ok {
-				fail("expected struct")
-			}
-			var status ast.Expr
-			for _, field := range st.Fields.List {
-				for _, n := range field.Names {
-					if n.Name == "Status" {
-						status = field.Type
-					}
-				}
-			}
-			if status == nil {
-				fail("Operation.Status missing")
-			}
-			typ = status
-			saved := s
-			s = ts
-			e.enums[name+".Status"] = e.enum(s, typ)
-			s = saved
-			name += ".Status"
-		} else {
-			e.enums[name] = e.enum(s, typ)
-		}
+		e.enums[name] = e.enum(s, typ)
 		if len(inputs) >= 2 {
 			fail("at most two inputs")
 		}

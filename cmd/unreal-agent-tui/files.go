@@ -124,9 +124,6 @@ func (m *model) closeFilePicker() {
 
 func (m *model) syncFilePicker() tea.Cmd {
 	m.syncCommandPicker()
-	if m.attached {
-		return nil
-	}
 	mention, active := mentionAt(m.composer.Value(), m.composer.Line(), m.composer.Column())
 	f := &m.files
 	if !active || mention == f.dismissed || m.composer.HasSelection() || m.toolsFocused || m.detailsOpen || m.ended {
@@ -226,7 +223,7 @@ func (m *model) filePickerKey(msg tea.KeyPressMsg) bool {
 func (m model) filePickerHeight() int { return m.pickerHeight(m.files.open, len(m.files.matches)) }
 
 func (m model) pickerHeight(open bool, matches int) int {
-	if !open {
+	if !open || m.width < 20 || m.height < 8 {
 		return 0
 	}
 	_, y := m.padding()

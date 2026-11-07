@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-DEST = Path('docs/formal/implementation/api-enums')
+DEST = Path('tools/formal/models/implementation/api-enums')
 COUNTS = {'internal/openaiapi/types.gen.go': 279,
           'internal/anthropicapi/types.gen.go': 197}
 

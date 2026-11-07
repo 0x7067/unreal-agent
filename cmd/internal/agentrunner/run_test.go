@@ -21,7 +21,6 @@ import (
 	"github.com/unreallabsai/unreal-agent/cmd/internal/providers"
 	"github.com/unreallabsai/unreal-agent/harness/inbox"
 	"github.com/unreallabsai/unreal-agent/harness/llm"
-	"github.com/unreallabsai/unreal-agent/harness/session"
 	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
 )
 
@@ -132,8 +131,8 @@ description: Review code.
 			t.Fatalf("messages = %#v, want system preamble plus ordered messages from %#v", messages, wantMessages)
 		}
 		allMessagesDelivered = allMessagesDelivered || len(messages) == 3
-		if len(request.Tools) != 4 || !containsTool(request.Tools, "TaskGraph") || !containsTool(request.Tools, "Bash") || !containsTool(request.Tools, "ViewImage") || !containsTool(request.Tools, "SkillUse") {
-			t.Fatalf("tools = %#v, want Bash, ViewImage, SkillUse, and TaskGraph", request.Tools)
+		if len(request.Tools) != 3 || !containsTool(request.Tools, "Bash") || !containsTool(request.Tools, "ViewImage") || !containsTool(request.Tools, "SkillUse") {
+			t.Fatalf("tools = %#v, want Bash, ViewImage, and SkillUse", request.Tools)
 		}
 	}
 	if !allMessagesDelivered {
@@ -370,11 +369,11 @@ func TestRunMainExecutesBashToolToCompletion(t *testing.T) {
 				t.Fatal("persisted session items contain the process environment")
 			}
 			assertItemSequence(t, stdout.String(),
-				"input.control input.external input.control input.model_request.started turn model_response tool_call_status tool_call_status input.model_request.started turn model_response",
-				"input.control input.external input.model_request.started turn input.control model_response tool_call_status tool_call_status input.model_request.started turn model_response",
-				"input.control input.external input.model_request.started turn model_response tool_call_status input.control tool_call_status input.model_request.started turn model_response",
-				"input.control input.external input.model_request.started turn model_response tool_call_status tool_call_status input.model_request.started turn input.control model_response",
-				"input.control input.external input.model_request.started turn model_response tool_call_status tool_call_status input.model_request.started turn model_response input.control",
+				"input.control input.external input.control turn model_response tool_call_status tool_call_status turn model_response",
+				"input.control input.external turn input.control model_response tool_call_status tool_call_status turn model_response",
+				"input.control input.external turn model_response tool_call_status input.control tool_call_status turn model_response",
+				"input.control input.external turn model_response tool_call_status tool_call_status turn input.control model_response",
+				"input.control input.external turn model_response tool_call_status tool_call_status turn model_response input.control",
 			)
 		})
 	}
@@ -501,8 +500,6 @@ func assertItemSequence(t *testing.T, output string, want ...string) {
 	t.Helper()
 	decoder := jsontext.NewDecoder(strings.NewReader(output))
 	var kinds []string
-	var charged *inbox.ModelRequestRecord
-	seenRequests, seenTurns := map[string]bool{}, map[string]bool{}
 	for {
 		var item sessionstore.Item
 		if err := json.UnmarshalDecode(decoder, &item); err != nil {
@@ -513,44 +510,9 @@ func assertItemSequence(t *testing.T, output string, want ...string) {
 		}
 		kind := string(item.Kind)
 		if item.Kind == sessionstore.ItemInput {
-			input := item.Data.(inbox.Input)
-			kind += "." + string(input.Kind)
-			if input.Kind == inbox.InputControl {
-				control, err := input.DecodeControlMessage()
-				if err != nil {
-					t.Fatal(err)
-				}
-				if control.Mode == inbox.ModelRequest {
-					record, ok := control.Parameters.(inbox.ModelRequestRecord)
-					if !ok {
-						t.Fatalf("untyped model request: %#v", control.Parameters)
-					}
-					if err := record.Validate(); err != nil {
-						t.Fatal(err)
-					}
-					if record.Action != "started" || record.TurnType != "regular" || record.Attempt != 1 || record.Limit != 2 {
-						t.Fatalf("unexpected request charge: %+v", record)
-					}
-					if charged != nil || seenRequests[record.RequestID] || seenTurns[record.TurnID] {
-						t.Fatalf("duplicate or unconsumed request charge: %+v", record)
-					}
-					seenRequests[record.RequestID], seenTurns[record.TurnID] = true, true
-					charged = &record
-					kind = "input.model_request.started"
-				}
-			}
-		}
-		if item.Kind == sessionstore.ItemTurn {
-			turn := item.Data.(session.Turn)
-			if charged == nil || charged.TurnID != string(turn.ID) || charged.TurnType != string(turn.Type) {
-				t.Fatalf("turn %+v has no matching preceding charge: %+v", turn, charged)
-			}
-			charged = nil
+			kind += "." + string(item.Data.(inbox.Input).Kind)
 		}
 		kinds = append(kinds, kind)
-	}
-	if charged != nil {
-		t.Fatalf("request charge has no turn: %+v", charged)
 	}
 	if got := strings.Join(kinds, " "); !slices.Contains(want, got) {
 		t.Fatalf("item sequence = %q, want one of %q", got, want)
@@ -637,7 +599,7 @@ func TestRunMainWithoutLogDirectoryWritesOnlyStdout(t *testing.T) {
 			workspace := t.TempDir()
 			t.Chdir(workspace)
 			client := &fakeClient{respond: func(context.Context, llm.Request) (llm.Response, error) {
-				return llm.Response{Stop: llm.StopComplete, Output: []llm.Item{{
+				return llm.Response{Output: []llm.Item{{
 					Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "done"},
 				}}}, nil
 			}}
@@ -669,10 +631,10 @@ func TestRunMainUsesDefaultSessionDirectory(t *testing.T) {
 	started := false
 	client := &fakeClient{respond: func(context.Context, llm.Request) (llm.Response, error) {
 		if started {
-			return llm.Response{Stop: llm.StopComplete}, nil
+			return llm.Response{}, nil
 		}
 		started = true
-		return llm.Response{Stop: llm.StopComplete, Output: []llm.Item{{
+		return llm.Response{Output: []llm.Item{{
 			Type: llm.ItemToolCall,
 			Data: llm.ToolCall{CallID: "call-1", Name: "Bash", Arguments: `{"command":"printf hello"}`},
 		}}}, nil
@@ -760,12 +722,12 @@ func TestRunLoadsModelSettings(t *testing.T) {
 		{name: "built-in", model: "gpt-6-astra", threshold: 244_800},
 		{name: "Codex built-in", provider: "openai-codex", model: "gpt-6-astra", threshold: 244_800},
 		{name: "provider-specific model", provider: "other", model: "gpt-6-astra", settings: `{"providers":{"other":{"info":{"id":"other","name":"Other"},"models":[{"id":"gpt-6-astra","name":"Other Astra","context_window":200000,"compaction_threshold":75000}]}}}`, threshold: 75_000},
-		{name: "unconfigured provider", provider: "other", model: "gpt-6-astra", threshold: 0},
+		{name: "unconfigured provider", provider: "other", model: "gpt-6-astra"},
 		{name: "override", model: "gpt-6-astra", settings: `{"providers":{"openai":{"info":{"id":"openai","name":"OpenAI"},"models":[{"id":"gpt-6-astra","name":"GPT-6 Astra","context_window":200000,"compaction_threshold":64000}]}}}`, threshold: 64_000},
 		{name: "custom model", model: "custom", settings: `{"providers":{"openai":{"info":{"id":"openai","name":"OpenAI"},"models":[{"id":"custom","name":"Custom","context_window":200000,"compaction_threshold":75000}]}}}`, threshold: 75_000},
 		{name: "default threshold", model: "custom", settings: `{"providers":{"openai":{"info":{"id":"openai","name":"OpenAI"},"models":[{"id":"custom","name":"Custom","context_window":200000}]}}}`, threshold: 100_000},
 		{name: "zero threshold", model: "custom", settings: `{"providers":{"openai":{"info":{"id":"openai","name":"OpenAI"},"models":[{"id":"custom","name":"Custom","context_window":200000,"compaction_threshold":0}]}}}`, threshold: 100_000},
-		{name: "unknown model", model: "unknown", threshold: 0},
+		{name: "unknown model", model: "unknown"},
 		{name: "invalid settings", model: "gpt-6-astra", settings: `{"providers":{"openai":{"info":{"id":"openai","name":"OpenAI"},"models":[{"id":"gpt-6-astra","name":"GPT-6 Astra","context_window":200000,"compaction_threshold":-1}]}}}`, wantError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -783,7 +745,6 @@ func TestRunLoadsModelSettings(t *testing.T) {
 			if test.provider != "" {
 				config.Providers[0].Name = test.provider
 			}
-			var warnings bytes.Buffer
 			err := Run(t.Context(), []string{"-workspace", workspace, "-session-directory", t.TempDir()}, func(name string) string {
 				if name == llmProviderEnvironment {
 					return test.provider
@@ -795,7 +756,7 @@ func TestRunLoadsModelSettings(t *testing.T) {
 					return "secret"
 				}
 				return ""
-			}, func() []string { return nil }, strings.NewReader(fmt.Sprintf(`{"prompt":"hello","model":%q}`, test.model)), io.Discard, &warnings, config)
+			}, func() []string { return nil }, strings.NewReader(fmt.Sprintf(`{"prompt":"hello","model":%q}`, test.model)), io.Discard, io.Discard, config)
 			if test.wantError {
 				if err == nil || !strings.Contains(err.Error(), "load model settings") || len(requests) != 0 {
 					t.Fatalf("invalid settings: error = %v, requests = %d", err, len(requests))
@@ -804,9 +765,6 @@ func TestRunLoadsModelSettings(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
-			}
-			if warnings.Len() != 0 {
-				t.Fatalf("unexpected warnings = %q", warnings.String())
 			}
 			select {
 			case request := <-requests:

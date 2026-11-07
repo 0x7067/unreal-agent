@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-DEST = Path('docs/formal/implementation/enums')
+DEST = Path('tools/formal/models/implementation/enums')
 
 MODULE = 'github.com/unreallabsai/unreal-agent'
 
@@ -187,7 +187,7 @@ def main():
     except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f'gosource: {exc}', file=sys.stderr)
         return 1
-    print(f'gosource: actual Go AST matches {count} source artifacts (11 predicates)')
+    print(f'gosource: actual Go AST matches {count} source artifacts (6 predicates)')
     return 0
 
 if __name__ == '__main__':

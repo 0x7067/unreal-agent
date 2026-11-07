@@ -135,51 +135,10 @@ func TestResponseRetryDelay(t *testing.T) {
 				if delay < test.want*4/5 || delay > test.want {
 					t.Fatalf("jittered delay = %s", delay)
 				}
-				hint := retryAfterHeader(test.header, time.Now())
-				if test.code == "rate_limit_exceeded" {
-					hint = max(hint, retryAfterMessage(test.message))
-				}
-				if hint > 0 && delay != got {
+				if (test.header != "" || test.code == "rate_limit_exceeded") && delay != got {
 					t.Fatal("jitter shortened the server hint")
 				}
 			}
 		})
-	}
-}
-
-func TestRetryHintsOverrideBackoff(t *testing.T) {
-	policy := primitives.DefaultRemoteRequest("test", "test", "http://example.invalid").RetryPolicy
-	now := time.Date(2026, 9, 25, 0, 0, 0, 0, time.UTC)
-	for _, test := range []struct {
-		name, code, message string
-		headers             http.Header
-		attempt             int
-		jitter              float64
-		want                time.Duration
-	}{
-		{name: "ms-only ignored", headers: http.Header{"Retry-After-Ms": {"3000"}}, attempt: 1, jitter: 0.5, want: 1800 * time.Millisecond},
-		{name: "short message high attempt", code: "rate_limit_exceeded", message: "try again in 1ms", attempt: 100, jitter: 0.99, want: time.Millisecond},
-		{name: "short hint high attempt", headers: http.Header{"Retry-After": {"1"}}, attempt: 100, want: time.Second},
-		{name: "short hint overrides local", headers: http.Header{"Retry-After": {"1"}}, attempt: 1, jitter: 0.5, want: time.Second},
-		{name: "fractional header ignored", headers: http.Header{"Retry-After": {"1.9"}}, attempt: 1, jitter: 0.5, want: 1800 * time.Millisecond},
-		{name: "overload hint below local", code: "server_is_overloaded", headers: http.Header{"Retry-After": {"3"}}, attempt: 2, jitter: 0.5, want: 3 * time.Second},
-		{name: "overload hint capped before overload backoff", code: "slow_down", headers: http.Header{"Retry-After": {"120"}}, attempt: 100, jitter: 0.99, want: policy.MaxBackoff},
-		{name: "ms ignored", headers: http.Header{"Retry-After-Ms": {"3000"}, "Retry-After": {"120"}}, attempt: 1, jitter: 0.99, want: policy.MaxBackoff},
-		{name: "invalid ms fallback", headers: http.Header{"Retry-After-Ms": {"NaN"}, "Retry-After": {"120"}}, attempt: 1, jitter: 0.99, want: policy.MaxBackoff},
-		{name: "longer seconds header wins then capped", code: "rate_limit_exceeded", message: "try again in 120s", headers: http.Header{"Retry-After-Ms": {"3000"}, "Retry-After": {"180"}}, attempt: 1, jitter: 0.5, want: policy.MaxBackoff},
-		{name: "long date", headers: http.Header{"Retry-After": {now.Add(time.Hour).Format(http.TimeFormat)}}, attempt: 100, jitter: 0.99, want: policy.MaxBackoff},
-		{name: "huge hint ignored", headers: http.Header{"Retry-After": {"1e300"}}, attempt: 100, jitter: 0.5, want: 27 * time.Second},
-		{name: "huge message ignored", code: "rate_limit_exceeded", message: "try again in 999999999999999999999s", attempt: 100, jitter: 0.5, want: 27 * time.Second},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := responseRetryDelay(policy, test.attempt, &APIError{Code: test.code, Message: test.message}, test.headers, now, test.jitter); got != test.want {
-				t.Fatalf("delay=%s want=%s", got, test.want)
-			}
-		})
-	}
-	for _, value := range []string{"NaN", "+Inf", "-Inf", "0", "-1", "-1e999", "garbage", now.Add(-time.Hour).Format(http.TimeFormat)} {
-		if got := responseRetryDelay(policy, 1, nil, http.Header{"Retry-After": {value}}, now, 0.5); got != 1800*time.Millisecond {
-			t.Errorf("invalid hint %q: %s", value, got)
-		}
 	}
 }

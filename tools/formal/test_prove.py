@@ -20,12 +20,12 @@ class Fixture(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="formal test ")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.component = self.root / "docs/formal/example/bend"
+        self.component = self.root / "tools/formal/models/example/bend"
         self.component.mkdir(parents=True)
-        self.write("LAWS.bend", "import ./docs/formal/example/bend/LAWS.bend as ExampleLaws\n")
-        self.write("PROOF.bend", "import ./LAWS.bend as Laws\nimport ./docs/formal/example/bend/PROOF.bend as ExampleProof\n")
-        self.write("docs/formal/example/bend/LAWS.bend", "import Base\nlaw reflexive:\n  {True{} == True{} : Bool}\n")
-        self.write("docs/formal/example/bend/PROOF.bend", "import Base\nimport ./LAWS.bend as Claims\ndef Claims.reflexive():\n  {==}\n")
+        self.write("LAWS.bend", "import ./tools/formal/models/example/bend/LAWS.bend as ExampleLaws\n")
+        self.write("PROOF.bend", "import ./LAWS.bend as Laws\nimport ./tools/formal/models/example/bend/PROOF.bend as ExampleProof\n")
+        self.write("tools/formal/models/example/bend/LAWS.bend", "import Base\nlaw reflexive:\n  {True{} == True{} : Bool}\n")
+        self.write("tools/formal/models/example/bend/PROOF.bend", "import Base\nimport ./LAWS.bend as Claims\ndef Claims.reflexive():\n  {==}\n")
 
     def write(self, relative, text):
         path = self.root / relative
@@ -67,12 +67,12 @@ class StructureTests(Fixture):
             self.structure()
 
     def test_missing_root_sibling_law_import(self):
-        self.write("PROOF.bend", "import ./docs/formal/example/bend/PROOF.bend as Proof\n")
+        self.write("PROOF.bend", "import ./tools/formal/models/example/bend/PROOF.bend as Proof\n")
         with self.rejected("directly import sibling"):
             self.structure()
 
     def test_missing_component_sibling_law_import(self):
-        self.write("docs/formal/example/bend/PROOF.bend", "def Claims.reflexive():\n  {==}\n")
+        self.write("tools/formal/models/example/bend/PROOF.bend", "def Claims.reflexive():\n  {==}\n")
         with self.rejected("directly import sibling"):
             self.structure()
 
@@ -82,46 +82,46 @@ class StructureTests(Fixture):
             self.structure()
 
     def test_orphan_component_without_root_imports(self):
-        self.write("docs/formal/new/bend/LAWS.bend", "import Base\nlaw added:\n  {True{} == True{} : Bool}\n")
-        self.write("docs/formal/new/bend/PROOF.bend", "import ./LAWS.bend as New\ndef New.added():\n  {==}\n")
+        self.write("tools/formal/models/new/bend/LAWS.bend", "import Base\nlaw added:\n  {True{} == True{} : Bool}\n")
+        self.write("tools/formal/models/new/bend/PROOF.bend", "import ./LAWS.bend as New\ndef New.added():\n  {==}\n")
         with self.rejected("missing direct import"):
             self.structure()
 
     def test_new_orphan_laws_without_proof(self):
-        self.write("docs/formal/new/LAWS.bend", "law added:\n  Unit\n")
+        self.write("tools/formal/models/new/LAWS.bend", "law added:\n  Unit\n")
         with self.rejected("requires a sibling"):
             self.structure()
 
     def test_orphan_helper_is_not_silently_unchecked(self):
-        self.write("docs/formal/unreferenced.bend", "import Base\ndef broken() -> Bool:\n  3n\n")
+        self.write("tools/formal/models/unreferenced.bend", "import Base\ndef broken() -> Bool:\n  3n\n")
         with self.rejected("not reachable"):
             self.structure()
 
     def test_laws_outside_pair_rejected(self):
-        self.write("docs/formal/example/bend/helper.bend", "import Base\nlaw hidden:\n  {True{} == True{} : Bool}\ndef hidden():\n  {==}\n")
-        self.append("docs/formal/example/bend/PROOF.bend", "import ./helper.bend as Helper\n")
+        self.write("tools/formal/models/example/bend/helper.bend", "import Base\nlaw hidden:\n  {True{} == True{} : Bool}\ndef hidden():\n  {==}\n")
+        self.append("tools/formal/models/example/bend/PROOF.bend", "import ./helper.bend as Helper\n")
         with self.rejected("must be in paired LAWS"):
             self.structure()
 
     def test_missing_law_implementation(self):
-        self.append("docs/formal/example/bend/LAWS.bend", "law newly_added:\n  {True{} == True{} : Bool}\n")
+        self.append("tools/formal/models/example/bend/LAWS.bend", "law newly_added:\n  {True{} == True{} : Bool}\n")
         with self.rejected("missing law implementations.*newly_added"):
             self.structure()
 
     def test_wrong_alias_implementation(self):
-        self.write("docs/formal/example/bend/PROOF.bend", "import ./LAWS.bend as Claims\ndef Wrong.reflexive():\n  {==}\n")
+        self.write("tools/formal/models/example/bend/PROOF.bend", "import ./LAWS.bend as Claims\ndef Wrong.reflexive():\n  {==}\n")
         with self.rejected("missing law implementations"):
             self.structure()
 
     def test_commented_or_string_def_cannot_fill_law(self):
         for fake in ['# def Claims.reflexive():', 'def text() -> String:\n  "def Claims.reflexive():"']:
             with self.subTest(fake=fake):
-                self.write("docs/formal/example/bend/PROOF.bend", "import ./LAWS.bend as Claims\n" + fake + "\n")
+                self.write("tools/formal/models/example/bend/PROOF.bend", "import ./LAWS.bend as Claims\n" + fake + "\n")
                 with self.rejected("missing law implementations"):
                     self.structure()
 
     def test_empty_component_rejected(self):
-        self.write("docs/formal/example/bend/LAWS.bend", "import Base\n")
+        self.write("tools/formal/models/example/bend/LAWS.bend", "import Base\n")
         with self.rejected("no law declarations"):
             self.structure()
 
@@ -133,24 +133,24 @@ class StructureTests(Fixture):
         self.structure()
 
     def test_imported_helpers_valid(self):
-        self.write("docs/formal/example/bend/helper.bend", "import Base\ndef helper() -> {True{} == True{} : Bool}:\n  {==}\n")
-        self.write("docs/formal/example/bend/PROOF.bend", "import ./LAWS.bend as Claims\nimport ./helper.bend as H\ndef Claims.reflexive():\n  H.helper()\n")
+        self.write("tools/formal/models/example/bend/helper.bend", "import Base\ndef helper() -> {True{} == True{} : Bool}:\n  {==}\n")
+        self.write("tools/formal/models/example/bend/PROOF.bend", "import ./LAWS.bend as Claims\nimport ./helper.bend as H\ndef Claims.reflexive():\n  H.helper()\n")
         self.structure()
 
     def test_unsafe_foreign_and_legacy_markers(self):
         base = (self.component / "PROOF.bend").read_text()
         for marker in ["@unsafe def bad() -> Unit:\n  Unit{}", "@ unsafe\ndef bad() -> Unit:\n  Unit{}", "def bad?() -> Unit:\n  Unit{}", "def bad ? () -> Unit:\n  Unit{}", "foreign", "@foreign", "extern"]:
             with self.subTest(marker=marker):
-                self.write("docs/formal/example/bend/PROOF.bend", base + marker + "\n")
+                self.write("tools/formal/models/example/bend/PROOF.bend", base + marker + "\n")
                 with self.rejected("unsafe/foreign"):
                     self.structure()
 
     def test_comment_and_string_markers_are_not_directives(self):
-        self.append("docs/formal/example/bend/PROOF.bend", '# @unsafe foreign def hidden?() import hub@1/x.bend\ndef text() -> String:\n  "# @unsafe foreign import fake.bend"\n')
+        self.append("tools/formal/models/example/bend/PROOF.bend", '# @unsafe foreign def hidden?() import hub@1/x.bend\ndef text() -> String:\n  "# @unsafe foreign import fake.bend"\n')
         self.structure()
 
     def test_unsafe_unimported_source_still_rejected(self):
-        self.write("docs/formal/unimported.bend", "@unsafe def evil() -> Unit:\n  evil()\n")
+        self.write("tools/formal/models/unimported.bend", "@unsafe def evil() -> Unit:\n  evil()\n")
         with self.rejected("unsafe/foreign"):
             self.structure()
 
@@ -158,13 +158,13 @@ class StructureTests(Fixture):
         base = (self.component / "PROOF.bend").read_text()
         for line in ["import example@1.0/main.bend as M", "import 0x123/main.bend as M", "import https://example/x.bend as M", "import /tmp/x.bend as M", 'import "./x.bend" as M', '  import "./foreign.c"', '  import "./foreign.js"', 'import ./x.js as M', 'import Base trailing', '  import Base']:
             with self.subTest(line=line):
-                self.write("docs/formal/example/bend/PROOF.bend", base + line + "\n")
+                self.write("tools/formal/models/example/bend/PROOF.bend", base + line + "\n")
                 with self.rejected("imports allowed|unsafe/foreign"):
                     self.structure()
 
     def test_parent_relative_import_inside_root_valid(self):
-        self.write("docs/formal/example/helper.bend", "import Base\n")
-        self.append("docs/formal/example/bend/PROOF.bend", "import ../helper.bend as H\n")
+        self.write("tools/formal/models/example/helper.bend", "import Base\n")
+        self.append("tools/formal/models/example/bend/PROOF.bend", "import ../helper.bend as H\n")
         self.structure()
 
     def test_import_escape_rejected(self):
@@ -181,7 +181,7 @@ class StructureTests(Fixture):
             self.structure()
 
     def test_symlink_directory_rejected(self):
-        (self.root / "docs/formal/link").symlink_to(self.component, target_is_directory=True)
+        (self.root / "tools/formal/models/link").symlink_to(self.component, target_is_directory=True)
         with self.rejected("symlink"):
             self.structure()
 
@@ -207,23 +207,23 @@ class StructureTests(Fixture):
         self.structure()
 
     def test_duplicate_law_rejected(self):
-        self.append("docs/formal/example/bend/LAWS.bend", "law reflexive:\n  Unit\n")
+        self.append("tools/formal/models/example/bend/LAWS.bend", "law reflexive:\n  Unit\n")
         with self.rejected("duplicate law"):
             self.structure()
 
     def test_duplicate_import_alias_rejected(self):
-        self.write("docs/formal/example/bend/helper.bend", "import Base\n")
-        self.append("docs/formal/example/bend/PROOF.bend", "import ./helper.bend as Claims\n")
+        self.write("tools/formal/models/example/bend/helper.bend", "import Base\n")
+        self.append("tools/formal/models/example/bend/PROOF.bend", "import ./helper.bend as Claims\n")
         with self.rejected("duplicate import alias"):
             self.structure()
 
     def test_duplicate_import_path_rejected(self):
-        self.append("docs/formal/example/bend/PROOF.bend", "import ./LAWS.bend as Again\n")
+        self.append("tools/formal/models/example/bend/PROOF.bend", "import ./LAWS.bend as Again\n")
         with self.rejected("duplicate import"):
             self.structure()
 
     def test_unterminated_literal_rejected(self):
-        self.append("docs/formal/example/bend/PROOF.bend", 'def bad() -> String:\n  "unterminated\n')
+        self.append("tools/formal/models/example/bend/PROOF.bend", 'def bad() -> String:\n  "unterminated\n')
         with self.rejected("unterminated literal"):
             self.structure()
 
@@ -278,7 +278,7 @@ class RunnerTests(Fixture):
             calls.append((args, expected))
         with patch.object(prove, "invoke", side_effect=fake), redirect_stdout(io.StringIO()):
             prove.prove(project, "/mock/bend", 5)
-        self.assertEqual(calls, [(["version"], "bend 2.0.27"), (["docs/formal/example/bend/PROOF.bend", "--check-only"], "All terms check."), (["PROOF.bend", "--check-only"], "All terms check.")])
+        self.assertEqual(calls, [(["version"], "bend 2.0.27"), (["tools/formal/models/example/bend/PROOF.bend", "--check-only"], "All terms check."), (["PROOF.bend", "--check-only"], "All terms check.")])
 
     def test_explicit_missing_binary_never_falls_back(self):
         with self.rejected("not found"):
@@ -308,7 +308,7 @@ class RunnerTests(Fixture):
     def test_source_edits_during_check_fail(self):
         project = self.structure()
         def change(*args):
-            self.append("docs/formal/example/bend/PROOF.bend", "# changed\n")
+            self.append("tools/formal/models/example/bend/PROOF.bend", "# changed\n")
         with patch.object(prove, "invoke", side_effect=change), redirect_stdout(io.StringIO()), self.rejected("changed during checking"):
             prove.prove(project, "/mock/bend", 5)
 

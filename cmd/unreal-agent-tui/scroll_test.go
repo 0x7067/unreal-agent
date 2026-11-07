@@ -9,8 +9,7 @@ import (
 )
 
 func TestScreenFiltersRedundantSizeNotifications(t *testing.T) {
-	// The initial size must reach Update even when it matches the defaults:
-	// startup may still have a saved attached view to restore.
+	// The initial size must reach Update even when it matches the defaults.
 	screen := &mouseScreen{model: toolsModel(t, defaultTheme, 80, 24, 0)}
 	for _, tc := range []struct {
 		size tea.WindowSizeMsg

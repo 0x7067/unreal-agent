@@ -146,6 +146,33 @@ func TestRunRecordsFindingAndSummary(t *testing.T) {
 
 }
 
+// Upstream returns model failures from the coordinator rather than retrying
+// indefinitely. Keep recorded findings, but never publish a successful summary.
+func TestRunPreservesFindingOnModelFailure(t *testing.T) {
+	req := reviewRequest(t)
+	adapter := &scriptedAdapter{responses: []llm.Response{toolCallResponse("resp-1")}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	result, err := (Harness{}).run(ctx, adapter, req)
+	if err == nil || !strings.Contains(err.Error(), "script exhausted") {
+		t.Fatalf("run: %v, want the model failure", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("model failure did not return before the deadline: %v", ctx.Err())
+	}
+	report, err := findings.ReadFile(req.FindingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Summary != "" {
+		t.Fatalf("report after model failure: %+v", report)
+	}
+	if result.Cost.Requests != 1 || result.Cost.AmountUSD != 0.013 {
+		t.Fatalf("cost after model failure: %+v", result.Cost)
+	}
+}
+
 func TestRunCorrectsBrokenSummary(t *testing.T) {
 	req := reviewRequest(t)
 	adapter := &scriptedAdapter{responses: []llm.Response{

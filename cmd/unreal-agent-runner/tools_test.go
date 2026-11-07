@@ -12,7 +12,7 @@ import (
 )
 
 func TestParseRequestConfiguresStaticTools(t *testing.T) {
-	parsed, factory, err := parseRequest(strings.NewReader(`{"prompt":"hello","disallowed_tools":["Bash","SkillUse","Agent","SendMessage"]}`))
+	parsed, factory, err := parseRequest(strings.NewReader(`{"prompt":"hello","disallowed_tools":["Bash","SkillUse"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +27,8 @@ func TestParseRequestConfiguresStaticTools(t *testing.T) {
 	for _, definition := range configured.Registry.StaticDefinitions() {
 		names = append(names, definition.Tool.Name)
 	}
-	if !slices.Equal(names, []string{"ViewImage", "AgentControl", "TaskGraph"}) {
-		t.Fatalf("static tools = %v, want ViewImage, AgentControl and TaskGraph", names)
+	if !slices.Equal(names, []string{"ViewImage"}) {
+		t.Fatalf("static tools = %v, want ViewImage", names)
 	}
 	for _, name := range []string{"Bash", "SkillUse", "McpSearch", "McpCall"} {
 		if _, exists := configured.Registry.Resolve(name); exists {

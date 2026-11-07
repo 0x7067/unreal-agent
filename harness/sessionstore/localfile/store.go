@@ -35,7 +35,6 @@ type Store struct {
 }
 
 var _ sessionstore.Store = (*Store)(nil)
-var _ sessionstore.ControlOperationInitializer = (*Store)(nil)
 
 func New(directory string) (*Store, error) {
 	if strings.TrimSpace(directory) == "" {
@@ -203,26 +202,6 @@ func (store *Store) AppendToolCallStatus(
 	item.Data = status
 	store.notifyObservers(id, item)
 	return nil
-}
-
-// InitializeControlOperation persists the one operation authorized by an owned,
-// pending structural input. It does not create turns or tool-call statuses.
-func (store *Store) InitializeControlOperation(
-	ctx context.Context,
-	id session.ID,
-	inputID inbox.ID,
-	value operation.Operation,
-) error {
-	head, committedSize, err := store.loadWriteState(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := head.initializeControlOperation(inputID, value); err != nil {
-		return err
-	}
-	return store.append(id, head, committedSize, recordControlOperation, controlOperationRecord{
-		Version: 1, InputID: inputID, Operation: value,
-	})
 }
 
 func (store *Store) SaveOperation(
@@ -503,20 +482,4 @@ func validateSessionID(id session.ID) error {
 		return fmt.Errorf("session ID %q must contain only ASCII letters, digits, and dashes", id)
 	}
 	return nil
-}
-
-// ControlOperations reads the actual initialized and updated checkpoints, not
-// Resume's unfinished-work projection. Callers must hold the writer lease.
-func (store *Store) ControlOperations(ctx context.Context, id session.ID) ([]operation.Operation, error) {
-	state, _, err := store.readState(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	var result []operation.Operation
-	for _, op := range state.Operations {
-		if _, ok := state.controlOperationInputs[op.ID]; ok {
-			result = append(result, op)
-		}
-	}
-	return result, nil
 }

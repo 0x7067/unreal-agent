@@ -24,7 +24,7 @@ def snapshot(root: Path) -> dict[str, str]:
         capture_output=True, text=True, check=True, timeout=30)
     names = {name for name in tracked.stdout.split('\0')
              if name and (name.endswith('.go') or Path(name).name in ('go.mod', 'go.sum', 'go.work', 'go.work.sum'))}
-    for directory in ('tools/formal', 'docs/formal'):
+    for directory in ('tools/formal', 'tools/formal/models'):
         names.update(str(path.relative_to(root)) for path in (root/directory).rglob('*')
                      if path.suffix in ('.py', '.go', '.bend', '.json', '.sh')
                      and '__pycache__' not in path.parts and '.lake' not in path.parts)

@@ -120,9 +120,7 @@ type Request struct {
 type StopReason string
 
 const (
-	StopComplete StopReason = "complete"
-	// StopInterrupted fences discarded output after an explicit foreground abort.
-	StopInterrupted     StopReason = "interrupted"
+	StopComplete        StopReason = "complete"
 	StopMaxOutputTokens StopReason = "max_output_tokens"
 	StopRefused         StopReason = "refused"
 )

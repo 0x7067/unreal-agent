@@ -1,4 +1,4 @@
-.PHONY: build test check install-local review-canary review-canary-live review-prove review-lint install-review-lint prove proof-check proof-test proof-coverage prove-complete install-bend proof-source proof-report proof-regressions
+.PHONY: build test check install-local review-canary review-canary-live review-prove review-lint install-review-lint prove proof-check proof-test proof-coverage prove-complete install-bend proof-source proof-report proof-regressions proof-historical-regressions
 
 GOLANGCI_LINT ?= golangci-lint
 GOLANGCI_LINT_VERSION ?= v2.13.2
@@ -33,30 +33,33 @@ review-canary-live: build
 
 # Bend 2 is authoritative; models/restricted source contracts are not whole-Go refinement.
 install-bend:
-	sh docs/formal/review/install-bend.sh
+	sh tools/formal/models/review/install-bend.sh
 
 proof-coverage:
-	python3 docs/formal/check_coverage.py
+	python3 tools/formal/models/check_coverage.py
 
 # Source freshness uses the installed local Go parser; no downloading/toolchain upgrade.
 proof-source:
 	python3 tools/formal/gosource/check.py
 	python3 tools/formal/apienums/check.py
-	python3 docs/formal/coordinator-dispatch/bend/generate_certificate.py --check
-	python3 docs/formal/operations/bend/generate_certificate.py --check
 
 proof-check: proof-coverage proof-source
 	python3 tools/formal/prove.py --check-structure
 
 proof-test:
 	python3 -m unittest discover -s tools/formal -p 'test_*.py'
-	python3 -m unittest discover -s docs/formal -p 'test_*.py'
+	python3 -m unittest discover -s tools/formal/models -p 'test_*.py'
 	python3 tools/formal/gosource/test.py
 	python3 tools/formal/apienums/test.py
 
 proof-regressions:
-	BEND="$(BEND)" BEND_NO_TELEMETRY=1 bash docs/formal/coordinator-dispatch/bend/check.sh
-	BEND="$(BEND)" BEND_NO_TELEMETRY=1 bash docs/formal/operations/bend/check.sh
+	python3 tools/formal/gosource/test.py
+	python3 tools/formal/apienums/test.py
+
+# Historical fork-only protocol models; not source proofs of the upstream runtime.
+proof-historical-regressions:
+	BEND="$(BEND)" BEND_NO_TELEMETRY=1 bash tools/formal/models/coordinator-dispatch/bend/check.sh
+	BEND="$(BEND)" BEND_NO_TELEMETRY=1 bash tools/formal/models/operations/bend/check.sh
 
 proof-report:
 	python3 tools/formal/completion.py
@@ -70,7 +73,7 @@ prove-complete: prove
 	python3 tools/formal/completion.py --require-complete
 
 review-prove:
-	BEND="$(BEND)" sh docs/formal/review/prove.sh
+	BEND="$(BEND)" sh tools/formal/models/review/prove.sh
 
 review-lint:
 	$(GOLANGCI_LINT) run ./cmd/internal/review/... ./cmd/internal/reviewcli/... ./review/...

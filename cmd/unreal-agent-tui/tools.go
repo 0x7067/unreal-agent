@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json/v2"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,8 +20,6 @@ type toolCard struct {
 	name, arguments, summary, status, failure string
 	output, paths                             string
 	shell                                     *shellDetail
-	terminal                                  bool
-	diagnostic                                string
 }
 
 func (m *model) card(key callKey) *toolCard {
@@ -120,16 +117,6 @@ func (m *model) refreshDetails() {
 	if card.paths != "" {
 		output += "\n\n" + textStyle(m.theme.Muted).Render(card.paths)
 	}
-	// Reuse the translated error, including for old sessions that only store
-	// TerminalError. Keep it visible before potentially long output and render
-	// it as bounded literal text, not model-controlled Markdown or terminal ANSI.
-	if card.failure != "" {
-		output = textStyle(m.theme.Error).Bold(true).Render("Failure:") + "\n" +
-			textStyle(m.theme.Foreground).Render(boundedDetail(card.failure, 4000)) + "\n\n" + output
-	}
-	// Expand each tab to four spaces before wrapping for stable layout. Lipgloss
-	// also expands tabs during multiline alignment, even with NoTabConversion.
-	// The shell capture and literal helper retain the original tab characters.
 	output = renderSurface(textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).
 		Width(m.details.Width()).TabWidth(4).Padding(0, 0, 1, 1), output)
 	content := title + "\n\n" +
@@ -267,24 +254,4 @@ func (m model) toolPane(width, height int) string {
 		return m.framedPane("Tools", "Shift+Tab ›", content, m.theme.Surface, width+2)
 	}
 	return content
-}
-
-// Summaries are a diagnostic surface, not a command viewer. Only a simple
-// executable basename is retained; assignments, expansions and shell syntax
-// fall back to a generic label. Arguments can contain credentials.
-func safeExecutableSummary(command string) string {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return "shell command · arguments hidden"
-	}
-	executable := filepath.Base(fields[0])
-	if len(executable) == 0 || len(executable) > 48 {
-		return "shell command · arguments hidden"
-	}
-	for _, r := range executable {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
-			return "shell command · arguments hidden"
-		}
-	}
-	return executable + " · arguments hidden"
 }

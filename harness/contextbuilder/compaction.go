@@ -49,9 +49,8 @@ func (current *builder) NeedsCompaction() bool {
 
 // Compact rebuilds from a compaction response without changing the original builder.
 func (current *builder) Compact(response llm.Response) (Builder, bool) {
-	summary := compactionSummary(response)
 	cutoff, ok := current.compactionCutoff()
-	if !ok || summary == "" {
+	if !ok {
 		return current, false
 	}
 	start := current.prefixTokens[cutoff].committedPrefixIndex
@@ -61,27 +60,26 @@ func (current *builder) Compact(response llm.Response) (Builder, bool) {
 	for _, tool := range current.request.Tools {
 		rebuilt.AddTool(tool)
 	}
-	rebuilt.stageItems(llm.Item{Type: llm.ItemMessage, Data: llm.Message{
-		Role: llm.RoleUser, Text: summary,
-	}})
+	rebuilt.addCompactionSummary(response)
 	rebuilt.carryForwardContext(current, start)
 	return rebuilt, true
 }
 
-// compactionSummary accepts only completed, non-failed assistant text.
-func compactionSummary(response llm.Response) string {
-	if response.Stop != llm.StopComplete || response.Failure != nil {
-		return ""
-	}
+func (current *builder) addCompactionSummary(response llm.Response) {
+	var summary string
 	for _, item := range slices.Backward(response.Output) {
 		if item.Type == llm.ItemMessage {
-			message, ok := item.Data.(llm.Message)
-			if ok && message.Role == llm.RoleAssistant && strings.TrimSpace(message.Text) != "" {
-				return message.Text
+			message := item.Data.(llm.Message)
+			if message.Role == llm.RoleAssistant && strings.TrimSpace(message.Text) != "" {
+				summary = message.Text
+				break
 			}
 		}
 	}
-	return ""
+	current.stageItems(llm.Item{Type: llm.ItemMessage, Data: llm.Message{
+		Role: llm.RoleUser,
+		Text: summary,
+	}})
 }
 
 // compactionCutoff returns the last checkpoint to summarize, retaining whole turns within the budget.
@@ -99,9 +97,6 @@ func (current *builder) compactionCutoff() (int, bool) {
 			break
 		}
 		start = index
-	}
-	if current.prefixTokens[start].committedPrefixIndex <= 1 {
-		return 0, false // Usage alone is not history beyond the system prompt.
 	}
 	return start, true
 }

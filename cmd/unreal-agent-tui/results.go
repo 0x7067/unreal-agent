@@ -8,19 +8,16 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/unreallabsai/unreal-agent/cmd/unreal-agent-tui/internal/terminaltext"
+
 	"github.com/unreallabsai/unreal-agent/harness/operation"
 	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
 	"github.com/unreallabsai/unreal-agent/harness/tool"
 	"github.com/unreallabsai/unreal-agent/harness/tool/bash"
-	toolsubagent "github.com/unreallabsai/unreal-agent/harness/tool/subagent"
-	tooltaskgraph "github.com/unreallabsai/unreal-agent/harness/tool/taskgraph"
 	"github.com/unreallabsai/unreal-agent/harness/tool/viewimage"
 )
 
 func resultState(result tool.Result) (running bool, failure string) {
 	switch result := result.(type) {
-	case tool.UnavailableResult:
-		return false, result.Error
 	case bash.Result:
 		failure = result.Error
 		if failure == "" && result.Output != nil && result.Output.ExitCode != 0 {
@@ -30,12 +27,6 @@ func resultState(result tool.Result) (running bool, failure string) {
 	case viewimage.Result:
 		return result.Running, result.Error
 	case tool.SkillUseResult:
-		return result.Running, result.Error
-	case toolsubagent.Result:
-		return result.Running, result.Error
-	case toolsubagent.ControlResult:
-		return result.Running, result.Error
-	case tooltaskgraph.Result:
 		return result.Running, result.Error
 	default:
 		return false, fmt.Sprintf("Unsupported tool result %T", result)
@@ -70,8 +61,6 @@ func (m model) readToolResult(card *toolCard, data sessionstore.ToolCallStatus) 
 func resultText(result tool.Result) (string, string) {
 	var parts, paths []string
 	switch result := result.(type) {
-	case tool.UnavailableResult:
-		parts = append(parts, result.Error)
 	case bash.Result:
 		if result.Running {
 			parts = append(parts, "Command is still running.")
@@ -106,23 +95,6 @@ func resultText(result tool.Result) (string, string) {
 		}
 	case tool.SkillUseResult:
 		parts = append(parts, string(result.Content))
-		if result.Error != "" {
-			parts = append(parts, result.Error)
-		}
-	case tooltaskgraph.Result:
-		parts = append(parts, controlOutcomeText(result.Text))
-		if result.Error != "" {
-			parts = append(parts, result.Error)
-		}
-	case toolsubagent.ControlResult:
-		parts = append(parts, result.Text)
-		if result.Error != "" {
-			parts = append(parts, result.Error)
-		}
-	case toolsubagent.Result:
-		if result.Text != "" {
-			parts = append(parts, result.Text)
-		}
 		if result.Error != "" {
 			parts = append(parts, result.Error)
 		}

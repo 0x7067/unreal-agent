@@ -124,9 +124,9 @@ jobs:
         env:
           BEND_NO_TELEMETRY: "1"
         run: |
-          sh docs/formal/review/install-bend.sh
+          sh tools/formal/models/review/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-      - name: Check proof policy and prove all indexed Bend laws
+      - name: Check live source contracts, review laws, and historical Bend models
         run: make proof-test prove proof-regressions proof-report
         env:
           BEND_NO_TELEMETRY: "1"

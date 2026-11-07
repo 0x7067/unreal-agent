@@ -81,14 +81,6 @@ type ResumeState struct {
 	InputIDs   []inbox.ID
 }
 
-// ControlOperationInitializer is an optional capability for durable structural
-// controls without a model turn. The input must already be persisted in this
-// session; implementations authorize only its single deterministic structural
-// control operation. SaveOperation still cannot initialize arbitrary operations.
-type ControlOperationInitializer interface {
-	InitializeControlOperation(context.Context, session.ID, inbox.ID, operation.Operation) error
-}
-
 // Store does not serialize methods for the same session ID.
 type Store interface {
 	// AddObserver and RemoveObserver are not safe for concurrent use with each
@@ -114,12 +106,4 @@ type Store interface {
 		parentID session.ID,
 		previousTurnID session.TurnID,
 	) (Snapshot, error)
-}
-
-// ControlOperationReader exposes canonical structural checkpoints, including
-// terminal controls whose outcome input has already committed. Resume omits
-// those completed controls; cleanup proof must not reconstruct them from text.
-// Read under the same writer lease as lifecycle history.
-type ControlOperationReader interface {
-	ControlOperations(context.Context, session.ID) ([]operation.Operation, error)
 }

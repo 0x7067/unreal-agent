@@ -10,7 +10,7 @@
 set -euo pipefail
 cmd=$1 run=$2
 shift 2
-session="tui-$(basename "$run")"
+session="tui-$(basename "$run" | tr '.:' '__')"
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 
 case $cmd in
@@ -34,7 +34,7 @@ start)
 doctor)
   tmux has-session -t "$session" && echo "tmux session $session: up"
   kill -0 "$(cat "$run/fake.pid")" && echo "fake model pid $(cat "$run/fake.pid") on port $(cat "$run/port"): up"
-  echo "binary: $(git -C "$repo" rev-parse --short HEAD) $(stat -f %Sm "$repo/bin/unreal-agent-tui")"
+  echo "binary: $(git -C "$repo" rev-parse --short HEAD) $(stat "$repo/bin/unreal-agent-tui")"
   ;;
 keys) tmux send-keys -t "$session" "$@" ;;
 click)

@@ -27,7 +27,7 @@ def inspect(root: Path) -> dict:
         raise ValueError('empty or unsupported Go source inventory')
     functions = {f['id']: f for source in data['sources'] for f in source['functions']}
     contracts = []
-    for claimed in sorted((root/'docs/formal/implementation').glob('*/source_ast.json')):
+    for claimed in sorted((root/'tools/formal/models/implementation').glob('*/source_ast.json')):
         records = json.loads(claimed.read_text())
         if not isinstance(records, list):
             raise ValueError(f'unsupported source-linked inventory: {claimed}')

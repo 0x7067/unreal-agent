@@ -1,6 +1,6 @@
 #!/bin/bash
-# Offline assertions for the verify-unreal-review recipes.
-# Exit status, stdout, stderr, and JSONL are checked against features/*.md.
+# Offline behavioral regression checks for the review CLI.
+# Assert exit status, stdout, stderr, and JSONL without requiring documentation.
 # Skipped on purpose: range-live, gh-post (live), gh-dry-with-token (calls api.github.com).
 # Fake-GitHub coverage of run --pr and render github is the Go test make review-canary runs next.
 # Non-empty diffs still expect a 401. That status comes from tools/review-canary/openrouter-stub.py
@@ -40,7 +40,6 @@ export UNREAL_HARNESS_LLM_PROVIDER=openrouter
 
 # lib.sh keys off $0, so sourcing it from this script would point at tools/.
 # Launch still sources lib.sh itself; these are the same paths it derives.
-FEATURES="$ROOT/.claude/skills/verify-unreal-review/features"
 SCRIPTS="$ROOT/.claude/skills/verify-unreal-review/scripts"
 VERIFY_EVIDENCE="$VERIFY_ROOT/evidence/$VERIFY_RUN_ID"
 VERIFY_SCRATCH="$VERIFY_ROOT/scratch/$VERIFY_RUN_ID"
@@ -59,7 +58,9 @@ start_openrouter_stub() {
 	: >"$STUB_LOG"
 	python3 "$ROOT/tools/review-canary/openrouter-stub.py" "$STUB_LOG" >"$url_file" &
 	STUB_PID=$!
-	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+	# Interpreter startup can exceed one second under parallel race/proof tests.
+	# Keep a bounded wait without depending on machine load for correctness.
+	for i in $(seq 200); do
 		if [ -s "$url_file" ]; then
 			break
 		fi
@@ -90,7 +91,7 @@ require_openrouter_stub() {
 		miss "local openrouter stub saw unexpected requests: $bad"
 	fi
 	if grep -R -F -q -- 'openrouter.ai' "$VERIFY_EVIDENCE"; then
-		miss "recipe evidence names openrouter.ai"
+		miss "canary evidence names openrouter.ai"
 	fi
 }
 
@@ -144,17 +145,9 @@ require_last_line() {
 	fi
 }
 
-feature_has() {
-	local file=$1 needle=$2
-	if ! grep -F -q -- "$needle" "$FEATURES/$file"; then
-		miss "features/$file no longer states [$needle]"
-	fi
-}
-
-# Needle must still be written in the recipe, and the artifact must show it.
+# Assert the observed artifact contains the expected behavior.
 expect() {
-	local feature=$1 needle=$2 file=$3 label=$4
-	feature_has "$feature" "$needle"
+	local needle=$1 file=$2 label=$3
 	require_contains "$file" "$needle" "$label"
 }
 
@@ -359,18 +352,18 @@ if "working tree" not in text or "hello.txt" not in text or "extra.txt" not in t
 PY
 }
 
+# Fixed golden output for testdata/findings.jsonl, independent of documentation.
 markdown_example() {
-	python3 - "$FEATURES/render-markdown.md" "$1" <<'PY'
-from pathlib import Path
-import sys
-text = Path(sys.argv[1]).read_text()
-start = text.index("Cost: USD 0.004200")
-end = text.index("```", start)
-block = text[start:end]
-if not block.endswith("\n"):
-    block += "\n"
-Path(sys.argv[2]).write_text(block)
-PY
+	cat >"$1" <<'EOF'
+Cost: USD 0.004200 (1280 input, 320 output, 2 requests)
+
+Concurrent writes to the shared cache map can corrupt it or crash the process; the TTL check also mixes milliseconds and seconds.
+
+## `internal/cache/cache.go`
+
+- **error** L40–L42 (new): Concurrent map writes on the shared cache are not synchronized.
+- **warning** L88 (new): The TTL is compared in milliseconds against a value stored in seconds.
+EOF
 }
 
 start_openrouter_stub
@@ -389,72 +382,66 @@ say "fixture"
 . "$VERIFY_SCRATCH/fixture.env"
 
 say "cli usage"
-feature_has cli-usage.md "Usage:"
 cli --name usage-help -- help
 require_exit usage-help 0
-expect cli-usage.md "Usage:" "$(stdout_of usage-help)" "usage-help"
-expect cli-usage.md "unreal-agent-runner review run" "$(stdout_of usage-help)" "usage-help"
-expect cli-usage.md "unreal-agent-runner review group" "$(stdout_of usage-help)" "usage-help"
+expect "Usage:" "$(stdout_of usage-help)" "usage-help"
+expect "unreal-agent-runner review run" "$(stdout_of usage-help)" "usage-help"
+expect "unreal-agent-runner review group" "$(stdout_of usage-help)" "usage-help"
 
 cli --name run-help -- run -h
 require_exit run-help 0
-feature_has cli-usage.md "Usage of run:"
-feature_has cli-usage.md "flag: help requested"
 require_count "$(stderr_of run-help)" "Usage of run:" 1 "run-help"
 require_absent "$(stderr_of run-help)" "flag: help requested" "run-help"
 
 cli --name usage-required --
 require_exit usage-required 1
-feature_has cli-usage.md 'unreal-agent-runner review: command required'
 require_last_line "$(stderr_of usage-required)" "unreal-agent-runner review: command required" "usage-required"
 
 cli --name usage-unknown -- frob
 require_exit usage-unknown 1
-expect cli-usage.md 'unreal-agent-runner review: unknown command "frob"' "$(stderr_of usage-unknown)" "usage-unknown"
+expect 'unreal-agent-runner review: unknown command "frob"' "$(stderr_of usage-unknown)" "usage-unknown"
 
 env -u UNREAL_HARNESS_LLM_MODEL "$SCRIPTS/cli.sh" --name run-model -- run --workspace "$VERIFY_SCRATCH" --out "$VERIFY_SCRATCH/unused.jsonl"
 require_exit run-model 1
-expect cli-usage.md "unreal-agent-runner review: set --model or UNREAL_HARNESS_LLM_MODEL" "$(stderr_of run-model)" "run-model"
+expect "unreal-agent-runner review: set --model or UNREAL_HARNESS_LLM_MODEL" "$(stderr_of run-model)" "run-model"
 
 env -u OPENROUTER_API_KEY "$SCRIPTS/cli.sh" --name run-key -- run --model x --workspace "$VERIFY_SCRATCH" --out "$VERIFY_SCRATCH/unused.jsonl"
 require_exit run-key 1
-expect cli-usage.md "unreal-agent-runner review: UNREAL_HARNESS_LLM_API_KEY or OPENROUTER_API_KEY must be set" "$(stderr_of run-key)" "run-key"
+expect "unreal-agent-runner review: UNREAL_HARNESS_LLM_API_KEY or OPENROUTER_API_KEY must be set" "$(stderr_of run-key)" "run-key"
 
 OPENROUTER_API_KEY=dummy cli --name run-thinking -- run --model x --thinking-level nope --workspace "$VERIFY_SCRATCH" --out "$VERIFY_SCRATCH/unused.jsonl"
 require_exit run-thinking 1
-expect cli-usage.md 'thinking level "nope": want low, medium, high, xhigh, or max' "$(stderr_of run-thinking)" "run-thinking"
+expect 'thinking level "nope": want low, medium, high, xhigh, or max' "$(stderr_of run-thinking)" "run-thinking"
 
 OPENROUTER_API_KEY=dummy cli --name focused-invalid -- run --strategy nope --model x --workspace "$VERIFY_SCRATCH" --out "$VERIFY_SCRATCH/unused.jsonl"
 require_exit focused-invalid 1
-expect focused-review.md 'strategy "nope": want single or focused' "$(stderr_of focused-invalid)" "focused-invalid"
+expect 'strategy "nope": want single or focused' "$(stderr_of focused-invalid)" "focused-invalid"
 
 OPENROUTER_API_KEY=dummy cli --name run-exclude-empty -- run --model x --exclude '' --workspace "$VERIFY_SCRATCH" --out "$VERIFY_SCRATCH/unused.jsonl"
 require_exit run-exclude-empty 1
-expect cli-usage.md "empty --exclude" "$(stderr_of run-exclude-empty)" "run-exclude-empty"
+expect "empty --exclude" "$(stderr_of run-exclude-empty)" "run-exclude-empty"
 
 cli --name render-unknown -- render html
 require_exit render-unknown 1
-expect cli-usage.md 'unreal-agent-runner review: unknown render target "html"' "$(stderr_of render-unknown)" "render-unknown"
+expect 'unreal-agent-runner review: unknown render target "html"' "$(stderr_of render-unknown)" "render-unknown"
 
 cli --name render-required -- render
 require_exit render-required 1
-expect cli-usage.md "unreal-agent-runner review: render target required: github or markdown" "$(stderr_of render-required)" "render-required"
+expect "unreal-agent-runner review: render target required: github or markdown" "$(stderr_of render-required)" "render-required"
 
 say "review git range"
 OPENROUTER_API_KEY=dummy cli --name range-empty -- run --model x --workspace "$VERIFY_FIXTURE" --from HEAD --to HEAD --out "$VERIFY_SCRATCH/empty.jsonl"
 require_exit range-empty 0
-expect review-git-range.md "cost: USD 0.000000" "$(stderr_of range-empty)" "range-empty"
-feature_has review-git-range.md 'status":"complete"'
+expect "cost: USD 0.000000" "$(stderr_of range-empty)" "range-empty"
 require_field "$VERIFY_SCRATCH/empty.jsonl" status complete "range-empty"
 require_field "$VERIFY_SCRATCH/empty.jsonl" base HEAD "range-empty"
 require_field "$VERIFY_SCRATCH/empty.jsonl" head HEAD "range-empty"
 require_field "$VERIFY_SCRATCH/empty.jsonl" diff_sha "$EMPTY" "range-empty"
-feature_has review-git-range.md "No material issues: the selected range has no changes."
 require_field "$VERIFY_SCRATCH/empty.jsonl" summary "No material issues: the selected range has no changes." "range-empty"
 
 OPENROUTER_API_KEY=dummy cli --name focused-empty -- run --strategy focused --model x --workspace "$VERIFY_FIXTURE" --from HEAD --to HEAD --out "$VERIFY_SCRATCH/focused-empty.jsonl"
 require_exit focused-empty 0
-expect focused-review.md 'cost: USD 0.000000' "$(stderr_of focused-empty)" "focused-empty"
+expect 'cost: USD 0.000000' "$(stderr_of focused-empty)" "focused-empty"
 require_field "$VERIFY_SCRATCH/focused-empty.jsonl" status complete "focused-empty"
 require_field "$VERIFY_SCRATCH/focused-empty.jsonl" diff_sha "$EMPTY" "focused-empty"
 require_field "$VERIFY_SCRATCH/focused-empty.jsonl" summary "No material issues: the selected range has no changes." "focused-empty"
@@ -466,7 +453,7 @@ fi
 
 OPENROUTER_API_KEY=dummy cli --name range-workspace -- run --model x --workspace "$VERIFY_FIXTURE" --out "$VERIFY_SCRATCH/workspace.jsonl"
 require_exit range-workspace 1
-expect review-git-range.md "401" "$(stderr_of range-workspace)" "range-workspace"
+expect "401" "$(stderr_of range-workspace)" "range-workspace"
 require_field "$VERIFY_SCRATCH/workspace.jsonl" status failed "range-workspace"
 require_field "$VERIFY_SCRATCH/workspace.jsonl" base HEAD "range-workspace"
 require_field "$VERIFY_SCRATCH/workspace.jsonl" head ABSENT "range-workspace"
@@ -481,25 +468,25 @@ require_field "$VERIFY_SCRATCH/detect.jsonl" diff_sha "$EMPTY" "range-detect"
 dev=$(new_repo develop develop)
 OPENROUTER_API_KEY=dummy cli --name range-missing-from -- run --model x --workspace "$dev" --branch HEAD --out "$VERIFY_SCRATCH/develop.jsonl"
 require_exit range-missing-from 1
-expect review-git-range.md "could not find main or master; set --from" "$(stderr_of range-missing-from)" "range-missing-from"
+expect "could not find main or master; set --from" "$(stderr_of range-missing-from)" "range-missing-from"
 
 OPENROUTER_API_KEY=dummy cli --name range-to-only -- run --model x --workspace "$VERIFY_FIXTURE" --to HEAD --out "$VERIFY_SCRATCH/to-only.jsonl"
 require_exit range-to-only 1
-expect review-git-range.md "set --from or use --branch" "$(stderr_of range-to-only)" "range-to-only"
+expect "set --from or use --branch" "$(stderr_of range-to-only)" "range-to-only"
 
 OPENROUTER_API_KEY=dummy cli --name range-mixed -- run --model x --workspace "$VERIFY_FIXTURE" --from HEAD --commit HEAD --out "$VERIFY_SCRATCH/mixed.jsonl"
 require_exit range-mixed 1
-expect review-git-range.md "use only one of --from/--to, --commit, --branch, or --pr" "$(stderr_of range-mixed)" "range-mixed"
+expect "use only one of --from/--to, --commit, --branch, or --pr" "$(stderr_of range-mixed)" "range-mixed"
 
 OPENROUTER_API_KEY=dummy cli --name range-bad-rev -- run --model x --workspace "$VERIFY_FIXTURE" --from nosuchrev --to HEAD --out "$VERIFY_SCRATCH/badfrom.jsonl"
 require_exit range-bad-rev 1
-expect review-git-range.md "git rev-parse nosuchrev" "$(stderr_of range-bad-rev)" "range-bad-rev"
-expect review-git-range.md "unknown revision" "$(stderr_of range-bad-rev)" "range-bad-rev"
+expect "git rev-parse nosuchrev" "$(stderr_of range-bad-rev)" "range-bad-rev"
+expect "unknown revision" "$(stderr_of range-bad-rev)" "range-bad-rev"
 
 OPENROUTER_API_KEY=dummy cli --name range-working-tree -- run --model x --workspace "$VERIFY_FIXTURE" --from main --out "$VERIFY_SCRATCH/dirty.jsonl"
 require_exit range-working-tree 1
-expect review-git-range.md "status: failed" "$(stderr_of range-working-tree)" "range-working-tree"
-expect review-git-range.md "401" "$(stderr_of range-working-tree)" "range-working-tree"
+expect "status: failed" "$(stderr_of range-working-tree)" "range-working-tree"
+expect "401" "$(stderr_of range-working-tree)" "range-working-tree"
 require_field "$VERIFY_SCRATCH/dirty.jsonl" status failed "range-working-tree"
 require_field "$VERIFY_SCRATCH/dirty.jsonl" head ABSENT "range-working-tree"
 require_field "$VERIFY_SCRATCH/dirty.jsonl" head_sha "$HEAD_SHA" "range-working-tree"
@@ -507,7 +494,7 @@ require_field_ne "$VERIFY_SCRATCH/dirty.jsonl" diff_sha "$EMPTY" "range-working-
 
 OPENROUTER_API_KEY=dummy cli --name range-commit -- run --model x --workspace "$VERIFY_FIXTURE" --commit HEAD --out "$VERIFY_SCRATCH/commit.jsonl"
 require_exit range-commit 1
-expect review-git-range.md "401" "$(stderr_of range-commit)" "range-commit"
+expect "401" "$(stderr_of range-commit)" "range-commit"
 require_field "$VERIFY_SCRATCH/commit.jsonl" head HEAD "range-commit"
 require_field "$VERIFY_SCRATCH/commit.jsonl" base 'HEAD^' "range-commit"
 
@@ -527,21 +514,19 @@ require_field "$VERIFY_SCRATCH/excl.jsonl" head HEAD "range-exclude"
 say "group"
 cli --name group-empty -- group --workspace "$VERIFY_FIXTURE" --from HEAD --to HEAD
 require_exit group-empty 0
-feature_has group-files.md "no changes to group"
 printf 'no changes to group\n' >"$VERIFY_SCRATCH/group-empty-want.txt"
 require_eq_file "$(stdout_of group-empty)" "$VERIFY_SCRATCH/group-empty-want.txt" "group-empty"
 
 cli --name group-dirs -- group --workspace "$VERIFY_FIXTURE" --from "$BASE_SHA" --to HEAD
 require_exit group-dirs 0
-expect group-files.md "cmd/main.go" "$(stdout_of group-dirs)" "group-dirs"
-expect group-files.md "hello.txt" "$(stdout_of group-dirs)" "group-dirs"
-expect group-files.md "skip.lock" "$(stdout_of group-dirs)" "group-dirs"
+expect "cmd/main.go" "$(stdout_of group-dirs)" "group-dirs"
+expect "hello.txt" "$(stdout_of group-dirs)" "group-dirs"
+expect "skip.lock" "$(stdout_of group-dirs)" "group-dirs"
 run_line_ends "$(stdout_of group-dirs)" "-- cmd" "group-dirs"
 
 cli --name group-exclude -- group --workspace "$VERIFY_FIXTURE" --from "$BASE_SHA" --to HEAD --exclude '*.lock'
 require_exit group-exclude 0
 require_absent "$(stdout_of group-exclude)" "skip.lock" "group-exclude"
-feature_has group-files.md '--exclude *.lock'
 require_contains "$(stdout_of group-exclude)" "--exclude *.lock" "group-exclude"
 
 paired=$(new_repo paired)
@@ -553,11 +538,11 @@ write_file "$paired/tests/test_c.py" <<<'def test_c(): pass'
 commit_all "$paired"
 cli --name group-tests -- group --workspace "$paired" --from HEAD~1 --to HEAD
 require_exit group-tests 0
-expect group-files.md "pkg/a/a.py" "$(stdout_of group-tests)" "group-tests"
-expect group-files.md "tests/test_a.py" "$(stdout_of group-tests)" "group-tests"
-expect group-files.md "pkg/b/b.py" "$(stdout_of group-tests)" "group-tests"
-expect group-files.md "tests/test_b.py" "$(stdout_of group-tests)" "group-tests"
-expect group-files.md "tests/test_c.py" "$(stdout_of group-tests)" "group-tests"
+expect "pkg/a/a.py" "$(stdout_of group-tests)" "group-tests"
+expect "tests/test_a.py" "$(stdout_of group-tests)" "group-tests"
+expect "pkg/b/b.py" "$(stdout_of group-tests)" "group-tests"
+expect "tests/test_b.py" "$(stdout_of group-tests)" "group-tests"
+expect "tests/test_c.py" "$(stdout_of group-tests)" "group-tests"
 run_line_ends "$(stdout_of group-tests)" "-- pkg/a/a.py tests/test_a.py" "group-tests"
 run_line_has_both "$(stdout_of group-tests)" "pkg/b/b.py" "tests/test_b.py" "group-tests"
 
@@ -619,18 +604,16 @@ EOF
 commit_all "$imports"
 cli --name group-imports -- group --workspace "$imports" --from HEAD~1 --to HEAD
 require_exit group-imports 0
-feature_has group-files.md "with the unique package it imports across directories"
 run_line_has_both "$(stdout_of group-imports)" "internal/api/billing.go" "internal/billing/charge.go" "group-imports"
 run_line_ends "$(stdout_of group-imports)" "-- internal/other" "group-imports"
 
 cli --name group-workspace -- group --workspace "$VERIFY_FIXTURE"
 require_exit group-workspace 0
-feature_has group-files.md "working tree"
 workspace_run_lines "$(stdout_of group-workspace)"
 
 cli --name group-missing-from -- group --workspace "$dev" --branch HEAD
 require_exit group-missing-from 1
-expect group-files.md "could not find main or master; set --from" "$(stderr_of group-missing-from)" "group-missing-from"
+expect "could not find main or master; set --from" "$(stderr_of group-missing-from)" "group-missing-from"
 
 say "checkpoint"
 OPENROUTER_API_KEY=dummy cli --name ckpt-seed-empty -- run --model x --workspace "$VERIFY_FIXTURE" --from HEAD --to HEAD --out "$VERIFY_SCRATCH/empty.jsonl"
@@ -649,15 +632,15 @@ require_field "$VERIFY_SCRATCH/empty.jsonl" diff_sha "$EMPTY" "ckpt-empty-overwr
 
 OPENROUTER_API_KEY=dummy cli --name ckpt-complete-refuse -- run --model x --workspace "$VERIFY_FIXTURE" --from "$BASE_SHA" --to HEAD --out "$VERIFY_SCRATCH/empty.jsonl"
 require_exit ckpt-complete-refuse 1
-expect checkpoint.md "is a complete review of from" "$(stderr_of ckpt-complete-refuse)" "ckpt-complete-refuse"
-expect checkpoint.md "pass --fresh to start over" "$(stderr_of ckpt-complete-refuse)" "ckpt-complete-refuse"
+expect "is a complete review of from" "$(stderr_of ckpt-complete-refuse)" "ckpt-complete-refuse"
+expect "pass --fresh to start over" "$(stderr_of ckpt-complete-refuse)" "ckpt-complete-refuse"
 require_field "$VERIFY_SCRATCH/empty.jsonl" id "$overwrite_id" "ckpt-complete-refuse"
 require_field "$VERIFY_SCRATCH/empty.jsonl" diff_sha "$EMPTY" "ckpt-complete-refuse"
 require_field "$VERIFY_SCRATCH/empty.jsonl" status complete "ckpt-complete-refuse"
 
 OPENROUTER_API_KEY=dummy cli --name ckpt-fresh -- run --fresh --model x --workspace "$VERIFY_FIXTURE" --from "$BASE_SHA" --to HEAD --out "$VERIFY_SCRATCH/empty.jsonl"
 require_exit ckpt-fresh 1
-expect checkpoint.md "401" "$(stderr_of ckpt-fresh)" "ckpt-fresh"
+expect "401" "$(stderr_of ckpt-fresh)" "ckpt-fresh"
 require_field "$VERIFY_SCRATCH/empty.jsonl" status failed "ckpt-fresh"
 require_field "$VERIFY_SCRATCH/empty.jsonl" base "$BASE_SHA" "ckpt-fresh"
 require_field_ne "$VERIFY_SCRATCH/empty.jsonl" diff_sha "$EMPTY" "ckpt-fresh"
@@ -665,16 +648,15 @@ fresh_id=$(run_json "$VERIFY_SCRATCH/empty.jsonl" id)
 
 OPENROUTER_API_KEY=dummy cli --name ckpt-failed-resume -- run --model x --workspace "$VERIFY_FIXTURE" --from "$BASE_SHA" --to HEAD --out "$VERIFY_SCRATCH/empty.jsonl"
 require_exit ckpt-failed-resume 1
-expect checkpoint.md "401" "$(stderr_of ckpt-failed-resume)" "ckpt-failed-resume"
+expect "401" "$(stderr_of ckpt-failed-resume)" "ckpt-failed-resume"
 require_field "$VERIFY_SCRATCH/empty.jsonl" id "$fresh_id" "ckpt-failed-resume"
 
 OPENROUTER_API_KEY=dummy cli --name ckpt-working-failed -- run --model x --workspace "$VERIFY_FIXTURE" --from main --out "$VERIFY_SCRATCH/dirty.jsonl"
 require_exit ckpt-working-failed 1
-expect checkpoint.md "401" "$(stderr_of ckpt-working-failed)" "ckpt-working-failed"
+expect "401" "$(stderr_of ckpt-working-failed)" "ckpt-working-failed"
 dirty_sum=$(sha256sum "$VERIFY_SCRATCH/dirty.jsonl" | awk '{print $1}')
 OPENROUTER_API_KEY=dummy cli --name ckpt-sha-mismatch -- run --model x --workspace "$VERIFY_FIXTURE" --from "$BASE_SHA" --to HEAD --out "$VERIFY_SCRATCH/dirty.jsonl"
 require_exit ckpt-sha-mismatch 1
-feature_has checkpoint.md "workspace is"
 if ! grep -Eq 'is a review of from [0-9a-f]{12} to [0-9a-f]{12} diff [0-9a-f]{12}; workspace is from [0-9a-f]{12} to [0-9a-f]{12} diff [0-9a-f]{12}' "$(stderr_of ckpt-sha-mismatch)"; then
 	miss "ckpt-sha-mismatch stderr=$(cat "$(stderr_of ckpt-sha-mismatch)")"
 fi
@@ -688,7 +670,7 @@ markdown_example "$VERIFY_SCRATCH/md-want.txt"
 cli --name md-example -- render markdown "$VERIFY_EXAMPLE"
 require_exit md-example 0
 require_eq_file "$(stdout_of md-example)" "$VERIFY_SCRATCH/md-want.txt" "md-example"
-expect render-markdown.md "internal/cache/cache.go" "$(stdout_of md-example)" "md-example"
+expect "internal/cache/cache.go" "$(stdout_of md-example)" "md-example"
 
 cli --name md-out -- render markdown --out "$VERIFY_SCRATCH/report.md" "$VERIFY_EXAMPLE"
 require_exit md-out 0
@@ -704,28 +686,25 @@ require_eq_file "$(stdout_of md-stdin)" "$(stdout_of md-example)" "md-stdin"
 "$SCRIPTS/sample-findings.sh" empty "$VERIFY_SCRATCH/empty-md.jsonl"
 cli --name md-empty -- render markdown "$VERIFY_SCRATCH/empty-md.jsonl"
 require_exit md-empty 0
-feature_has render-markdown.md "No findings."
 printf 'No findings.\n' >"$VERIFY_SCRATCH/md-empty-want.txt"
 require_eq_file "$(stdout_of md-empty)" "$VERIFY_SCRATCH/md-empty-want.txt" "md-empty"
 
 cli --name md-missing -- render markdown "$VERIFY_SCRATCH/does-not-exist.jsonl"
 require_exit md-missing 1
-expect render-markdown.md "unreal-agent-runner review: open" "$(stderr_of md-missing)" "md-missing"
-expect render-markdown.md "does-not-exist.jsonl" "$(stderr_of md-missing)" "md-missing"
+expect "unreal-agent-runner review: open" "$(stderr_of md-missing)" "md-missing"
+expect "does-not-exist.jsonl" "$(stderr_of md-missing)" "md-missing"
 
 "$SCRIPTS/sample-findings.sh" running "$VERIFY_SCRATCH/running.jsonl"
 cli --name md-running -- render markdown "$VERIFY_SCRATCH/running.jsonl"
 require_exit md-running 0
-feature_has render-markdown.md "Status: running"
 if ! grep -q '^Status: running' "$(stdout_of md-running)"; then
 	miss "md-running does not start with Status: running"
 fi
-expect render-markdown.md '## `internal/cache/cache.go`' "$(stdout_of md-running)" "md-running"
+expect '## `internal/cache/cache.go`' "$(stdout_of md-running)" "md-running"
 
 say "render github dry-run"
 cli --name gh-dry-run --no-github-auth -- render github --dry-run --pr owner/repo#12 "$VERIFY_EXAMPLE"
 require_exit gh-dry-run 0
-feature_has render-github.md '"event": "COMMENT"'
 expect_payload "$(stdout_of gh-dry-run)" \
 	owner owner repo repo pull 12 event COMMENT \
 	body_has "Concurrent writes to the shared cache map can corrupt it or crash the process; the TTL check also mixes milliseconds and seconds." \
@@ -743,20 +722,20 @@ expect_payload "$(stdout_of gh-pr-number)" owner acme repo widgets pull 9
 
 cli --name gh-pr-number-bare --no-github-auth -- render github --dry-run --pr 9 "$VERIFY_EXAMPLE"
 require_exit gh-pr-number-bare 1
-expect render-github.md "pull request number 9 needs owner/repo" "$(stderr_of gh-pr-number-bare)" "gh-pr-number-bare"
+expect "pull request number 9 needs owner/repo" "$(stderr_of gh-pr-number-bare)" "gh-pr-number-bare"
 
 cli --name gh-pr-required --no-github-auth -- render github --dry-run "$VERIFY_EXAMPLE"
 require_exit gh-pr-required 1
-expect render-github.md "unreal-agent-runner review: set --pr" "$(stderr_of gh-pr-required)" "gh-pr-required"
+expect "unreal-agent-runner review: set --pr" "$(stderr_of gh-pr-required)" "gh-pr-required"
 
 cli --name gh-incomplete --no-github-auth -- render github --pr owner/repo#1 "$VERIFY_SCRATCH/running.jsonl"
 require_exit gh-incomplete 1
-expect render-github.md "findings are running; resume the review before posting" "$(stderr_of gh-incomplete)" "gh-incomplete"
+expect "findings are running; resume the review before posting" "$(stderr_of gh-incomplete)" "gh-incomplete"
 
 "$SCRIPTS/sample-findings.sh" failed "$VERIFY_SCRATCH/failed.jsonl"
 cli --name gh-incomplete-failed --no-github-auth -- render github --pr owner/repo#1 "$VERIFY_SCRATCH/failed.jsonl"
 require_exit gh-incomplete-failed 1
-expect render-github.md "findings are failed" "$(stderr_of gh-incomplete-failed)" "gh-incomplete-failed"
+expect "findings are failed" "$(stderr_of gh-incomplete-failed)" "gh-incomplete-failed"
 
 cli --name gh-dry-incomplete --no-github-auth -- render github --dry-run --pr owner/repo#1 "$VERIFY_SCRATCH/running.jsonl"
 require_exit gh-dry-incomplete 0
@@ -769,9 +748,9 @@ expect_payload "$(stdout_of gh-legacy)" left_path a.go body_has "legacy"
 
 cli --name gh-no-token --no-github-auth -- render github --pr owner/repo#12 "$VERIFY_EXAMPLE"
 require_exit gh-no-token 1
-expect render-github.md "set GH_TOKEN to post a review" "$(stderr_of gh-no-token)" "gh-no-token"
+expect "set GH_TOKEN to post a review" "$(stderr_of gh-no-token)" "gh-no-token"
 
 require_openrouter_stub
 
 "$SCRIPTS/cleanup.sh"
-say "offline recipes ok ($VERIFY_EVIDENCE)"
+say "offline behavioral regression ok ($VERIFY_EVIDENCE)"

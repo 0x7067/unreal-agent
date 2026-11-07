@@ -137,7 +137,7 @@ func TestCompactionResponseStatusOnLiveAndReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test.stop != llm.StopComplete || len(test.output) == 0 {
+			if test.stop != llm.StopComplete {
 				if current.dependencies.ContextBuilder != oldBuilder || !reflect.DeepEqual(live, before) {
 					t.Fatal("unsuccessful compaction changed live context")
 				}
@@ -214,17 +214,16 @@ func TestCompactionPersistenceFailureStopsAndRetriesOnResume(t *testing.T) {
 		resumed.start(t)
 		assertCompactionTurn(t, resumed, 1, session.TurnCompaction)
 		if !reflect.DeepEqual(resumed.calls[0].request, request) {
-			t.Fatal("resumed summary differs from original intent")
+			t.Fatal("resumed compaction request differs from the failed attempt")
 		}
 		if resumed.current.pendingInputs() != 1 {
-			t.Fatal("summary retry lost ordinary pending input")
+			t.Fatal("pending input was lost during recovery")
 		}
 		resumed.input(t, stopInput(t, "stop", inbox.StopWhenIdle))
 		resumed.respond(t, 0, response)
 		assertCompactionTurn(t, resumed, 2, session.TurnRegular)
 		resumed.respond(t, 1, textResponse("Done"))
 		resumed.assertStopped(t)
-
 	})
 }
 

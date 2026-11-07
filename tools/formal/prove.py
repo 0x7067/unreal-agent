@@ -162,12 +162,12 @@ def discover_sources(root: Path) -> set[Path]:
     Imports outside this seed set are also scanned recursively, within root.
     """
     files = {safe_file(root, path) for path in root.glob("*.bend")}
-    formal = root / "docs" / "formal"
-    for directory in (root / "docs", formal):
+    formal = root / "tools" / "formal" / "models"
+    for directory in (root / "tools", root / "tools" / "formal", formal):
         if directory.is_symlink():
             raise ProofError(f"symlink is not allowed: {directory}")
     if not formal.is_dir():
-        raise ProofError("missing docs/formal directory")
+        raise ProofError("missing tools/formal/models directory")
 
     def walk_error(error: OSError) -> None:
         raise error
@@ -219,7 +219,7 @@ def check_structure(root: Path) -> Project:
         source = read_source(root, path)
         sources[path] = source
         pending.update(set(source.imports) - sources.keys())
-    formal = root / "docs" / "formal"
+    formal = root / "tools" / "formal" / "models"
     components = sorted({path.parent for path in sources if path.name in ("LAWS.bend", "PROOF.bend") and path.is_relative_to(formal)})
     if not components:
         raise ProofError("no formal components discovered")
@@ -245,7 +245,7 @@ def check_structure(root: Path) -> Project:
         if source.laws and path.name != "LAWS.bend":
             raise ProofError(f"law declarations must be in paired LAWS.bend files: {path}")
         if path.name == "LAWS.bend" and path != root / "LAWS.bend" and path.parent not in components:
-            raise ProofError(f"component LAWS.bend must live under docs/formal: {path}")
+            raise ProofError(f"component LAWS.bend must live under tools/formal/models: {path}")
     return project
 
 

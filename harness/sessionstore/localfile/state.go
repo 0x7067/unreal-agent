@@ -1,18 +1,14 @@
 package localfile
 
 import (
-	"crypto/sha256"
-	"encoding/json/v2"
 	"fmt"
 	"io/fs"
-	"reflect"
 	"time"
 
 	"github.com/unreallabsai/unreal-agent/harness/inbox"
 	"github.com/unreallabsai/unreal-agent/harness/operation"
 	"github.com/unreallabsai/unreal-agent/harness/session"
 	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
-	graph "github.com/unreallabsai/unreal-agent/harness/taskgraph"
 	"github.com/unreallabsai/unreal-agent/harness/tool"
 )
 
@@ -22,18 +18,15 @@ type toolCallStatusKey struct {
 }
 
 type sessionHead struct {
-	Snapshot               sessionstore.Snapshot
-	Operations             []operation.Operation
-	itemSequence           sessionstore.Sequence
-	latestTurnID           session.TurnID
-	turns                  map[session.TurnID]struct{}
-	ownedTurns             map[session.TurnID]struct{}
-	respondedTurns         map[session.TurnID]struct{}
-	toolCallStatuses       map[toolCallStatusKey]struct{}
-	operationPositions     map[operation.ID]int
-	pendingControlInputs   map[inbox.ID]inbox.ToolInvocation
-	controlOperationInputs map[operation.ID]inbox.ID
-	seenControlInputs      map[inbox.ID]struct{}
+	Snapshot           sessionstore.Snapshot
+	Operations         []operation.Operation
+	itemSequence       sessionstore.Sequence
+	latestTurnID       session.TurnID
+	turns              map[session.TurnID]struct{}
+	ownedTurns         map[session.TurnID]struct{}
+	respondedTurns     map[session.TurnID]struct{}
+	toolCallStatuses   map[toolCallStatusKey]struct{}
+	operationPositions map[operation.ID]int
 }
 
 type storedState struct {
@@ -52,14 +45,11 @@ func newSessionHead(id session.ID, createdAt time.Time) sessionHead {
 		Snapshot: sessionstore.Snapshot{
 			Session: session.Session{ID: id, CreatedAt: createdAt},
 		},
-		turns:                  make(map[session.TurnID]struct{}),
-		ownedTurns:             make(map[session.TurnID]struct{}),
-		respondedTurns:         make(map[session.TurnID]struct{}),
-		toolCallStatuses:       make(map[toolCallStatusKey]struct{}),
-		operationPositions:     make(map[operation.ID]int),
-		pendingControlInputs:   make(map[inbox.ID]inbox.ToolInvocation),
-		controlOperationInputs: make(map[operation.ID]inbox.ID),
-		seenControlInputs:      make(map[inbox.ID]struct{}),
+		turns:              make(map[session.TurnID]struct{}),
+		ownedTurns:         make(map[session.TurnID]struct{}),
+		respondedTurns:     make(map[session.TurnID]struct{}),
+		toolCallStatuses:   make(map[toolCallStatusKey]struct{}),
+		operationPositions: make(map[operation.ID]int),
 	}
 }
 
@@ -70,22 +60,6 @@ func (head *sessionHead) appendInput(
 	id := head.Snapshot.Session.ID
 	if err := input.Validate(); err != nil {
 		return sessionstore.Item{}, fmt.Errorf("append input to session %q: %w", id, err)
-	}
-
-	if input.Kind == inbox.InputControl {
-		message, _ := input.DecodeControlMessage() // Validate above checked the envelope.
-		switch message.Mode {
-		case inbox.InvokeTool:
-			if _, seen := head.seenControlInputs[input.ID]; !seen {
-				head.seenControlInputs[input.ID] = struct{}{}
-				head.pendingControlInputs[input.ID] = message.Parameters.(inbox.ToolInvocation)
-			}
-		case inbox.ToolInvocationFinished:
-			result := message.Parameters.(inbox.ToolInvocationResult)
-			if head.pendingControlInputs[result.InputID].Call.CallID == result.CallID {
-				delete(head.pendingControlInputs, result.InputID)
-			}
-		}
 	}
 
 	return head.appendItem(sessionstore.ItemInput, input, recordedAt), nil
@@ -288,65 +262,6 @@ func validateStatusOperationReferences(
 	return nil
 }
 
-// controlOperationID deliberately matches the coordinator's stable identity. A
-// caller cannot choose a second operation ID for the same persisted input.
-func controlOperationID(id inbox.ID) operation.ID {
-	return operation.ID(fmt.Sprintf("control-%x", sha256.Sum256([]byte(id))))
-}
-
-func (head *sessionHead) initializeControlOperation(inputID inbox.ID, value operation.Operation) error {
-	if err := validateOperation(value); err != nil {
-		return err
-	}
-	if _, authorized := head.pendingControlInputs[inputID]; !authorized {
-		return fmt.Errorf("initialize control operation for input %q: %w", inputID, fs.ErrNotExist)
-	}
-	if value.ID != controlOperationID(inputID) {
-		return fmt.Errorf("initialize control operation for input %q: incorrect operation ID", inputID)
-	}
-	if _, exists := head.operationPositions[value.ID]; exists {
-		return fmt.Errorf("initialize control operation %q: %w", value.ID, fs.ErrExist)
-	}
-	if value.Status != operation.StatusReady {
-		return fmt.Errorf("initialize control operation %q: status must be ready", value.ID)
-	}
-	state, err := operation.DecodeRemoteJobState(value)
-	if err != nil {
-		return fmt.Errorf("initialize control operation %q: %w", value.ID, err)
-	}
-	invocation := head.pendingControlInputs[inputID]
-	if invocation.Call.Name == "TaskGraph" {
-		if state.Plan.Type != graph.ControlPlanType || (state.Plan.Version != graph.PlanVersion && state.Plan.Version != graph.DurablePlanVersion) {
-			return fmt.Errorf("initialize control operation %q: unsupported graph control plan", value.ID)
-		}
-		var expected, actual graph.ControlPlan
-		if err := json.Unmarshal([]byte(invocation.Call.Arguments), &expected, json.RejectUnknownMembers(true)); err != nil {
-			return err
-		}
-		if state.Plan.Version == graph.DurablePlanVersion {
-			var durable graph.DurableControlPlan
-			if err := json.Unmarshal(state.Plan.Data, &durable, json.RejectUnknownMembers(true)); err != nil {
-				return err
-			}
-			if durable.Version != 1 || durable.ParentID != head.Snapshot.Session.ID || durable.Scope == "" {
-				return fmt.Errorf("invalid durable graph control owner")
-			}
-			actual = durable.Control
-		} else if err := json.Unmarshal(state.Plan.Data, &actual, json.RejectUnknownMembers(true)); err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(expected, actual) {
-			return fmt.Errorf("graph control specification does not match admitted intent")
-		}
-	} else if invocation.Call.Name != "AgentControl" || state.Plan.Type != "subagent.control" || state.Plan.Version != 1 {
-		return fmt.Errorf("initialize control operation %q: unsupported control plan", value.ID)
-	}
-	head.operationPositions[value.ID] = len(head.Operations)
-	head.Operations = append(head.Operations, value)
-	head.controlOperationInputs[value.ID] = inputID
-	return nil
-}
-
 func (head *sessionHead) saveOperation(value operation.Operation) error {
 	if err := validateOperation(value); err != nil {
 		return err
@@ -388,12 +303,6 @@ func (state storedState) resume() sessionstore.ResumeState {
 	}
 	var operations []operation.Operation
 	for _, value := range state.Operations {
-		if inputID, control := state.controlOperationInputs[value.ID]; control {
-			if _, unfinished := state.pendingControlInputs[inputID]; unfinished {
-				operations = append(operations, value)
-			}
-			continue
-		}
 		_, unrecorded := pending[value.ID]
 		if !terminalOperationStatus(value.Status) || unrecorded {
 			operations = append(operations, value)
@@ -506,9 +415,6 @@ func (head *sessionHead) resetOwnedState() {
 	head.toolCallStatuses = make(map[toolCallStatusKey]struct{})
 	head.Operations = nil
 	head.operationPositions = make(map[operation.ID]int)
-	head.pendingControlInputs = make(map[inbox.ID]inbox.ToolInvocation)
-	head.controlOperationInputs = make(map[operation.ID]inbox.ID)
-	head.seenControlInputs = make(map[inbox.ID]struct{})
 }
 
 func validateOperation(value operation.Operation) error {

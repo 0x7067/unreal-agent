@@ -12,27 +12,12 @@ import (
 
 type slashCommand struct {
 	name, args, about string
-	available         func(*model) bool // nil: always
 }
 
-func localOnly(m *model) bool    { return !m.attached }
-func attachedOnly(m *model) bool { return m.attached }
-
-// slashCommands lists the commands startSubmission handles, for the picker.
+// slashCommands lists only standalone commands; other slash-prefixed text is
+// ordinary prompt input, as it is upstream.
 var slashCommands = []slashCommand{
-	{"/review", "[cancel | review run flags]", "Review uncommitted changes in the background", nil},
-	{"/compact", "", "Compact the conversation context", localOnly},
-	{"/reload", "", "Replace the worker code once it is idle", (*model).runtimeControls},
-	{"/builds", "", "Show the worker builds", (*model).runtimeControls},
-	{"/agents", "list | inspect | message | stop", "Inspect or control subagents", (*model).interventionsAvailable},
-	{"/graph", "status | accept | reject | cancel", "Intervene in a task graph", (*model).interventionsAvailable},
-	{"/reconnect", "", "Get a fresh view from the host", attachedOnly},
-	{"/retry", "[ID]", "Resend a retained input with the same ID", attachedOnly},
-	{"/abort", "", "Abort the current foreground turn", attachedOnly},
-	{"/shutdown", "", "Seal ingress and shut down the session", attachedOnly},
-	{"/retry-control", "ID", "Resend a saved lifecycle control", attachedOnly},
-	{"/upgrade", "", "Upgrade the host worker", attachedOnly},
-	{"/cancel-upgrade", "", "Cancel a queued upgrade", attachedOnly},
+	{"/review", "[cancel | review run flags]", "Review uncommitted changes in the background"},
 }
 
 type commandPicker struct {
@@ -52,14 +37,13 @@ func (m *model) syncCommandPicker() {
 		c.open = false
 		return
 	}
-	// Matches are recomputed every time, since availability changes with the
-	// attach connection. The selection resets only when the query changes.
+	// The selection resets only when the query changes.
 	if query != c.query {
 		c.selected = 0
 	}
 	c.open, c.query, c.matches = true, query, nil
 	for _, command := range slashCommands {
-		if strings.HasPrefix(command.name, query) && (command.available == nil || command.available(m)) {
+		if strings.HasPrefix(command.name, query) {
 			c.matches = append(c.matches, command)
 		}
 	}

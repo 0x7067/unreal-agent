@@ -25,13 +25,13 @@ func moduleRoot() (string, error) {
 	}
 }
 
-// Dir returns docs/formal/review/spec under the module root.
+// Dir returns tools/formal/models/review/spec under the module root.
 func Dir() (string, error) {
 	root, err := moduleRoot()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "docs", "formal", "review", "spec"), nil
+	return filepath.Join(root, "tools", "formal", "models", "review", "spec"), nil
 }
 
 // File joins Dir with name.

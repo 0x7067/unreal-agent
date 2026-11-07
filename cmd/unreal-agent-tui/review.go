@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/unreallabsai/unreal-agent/cmd/internal/review/render"
@@ -23,8 +24,8 @@ type reviewSetup struct {
 
 // newReviewSetup keeps the checkpoint beside the session's operation output.
 // A nil env inherits the TUI's environment unchanged.
-func newReviewSetup(opts options, directory string, env []string) reviewSetup {
-	setup := reviewSetup{out: filepath.Join(directory, "operations", opts.sessionID, "review.jsonl"), env: env}
+func newReviewSetup(opts options, directory, sessionID string, env []string) reviewSetup {
+	setup := reviewSetup{out: filepath.Join(directory, "operations", sessionID, "review.jsonl"), env: env}
 	if opts.model != "" {
 		setup.args = append(setup.args, "--model", opts.model)
 	}
@@ -75,6 +76,7 @@ func (m *model) startReview(rest string) tea.Cmd {
 	cmd := exec.CommandContext(m.ctx, self, append(args, user...)...)
 	// Interrupt, not kill, so the review saves its checkpoint when the TUI exits.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = m.review.env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -83,13 +85,23 @@ func (m *model) startReview(rest string) tea.Cmd {
 		return nil
 	}
 	m.reviewing = cmd
-	return func() tea.Msg { err := cmd.Wait(); return reviewFinished{err, stderr.String()} }
+	done := make(chan struct{})
+	m.reviewDone = done
+	result := make(chan reviewFinished, 1)
+	// Start the waiter immediately, even if the TUI exits before running the
+	// returned tea command. Shutdown can then join the child without a zombie.
+	go func() {
+		err := cmd.Wait()
+		result <- reviewFinished{err, stderr.String()}
+		close(done)
+	}()
+	return func() tea.Msg { return <-result }
 }
 
 // finishReview shows a failed or paused review, or sends the findings to the
 // agent. The submitted message is also the transcript entry.
 func (m *model) finishReview(msg reviewFinished) tea.Cmd {
-	m.reviewing = nil
+	m.reviewing, m.reviewDone = nil, nil
 	if msg.err != nil {
 		text := strings.TrimSpace(msg.stderr)
 		if text == "" {
@@ -108,7 +120,7 @@ func (m *model) finishReview(msg reviewFinished) tea.Cmd {
 		return nil
 	}
 	draft := m.composer.Value()
-	cmd := m.startSubmission("Review findings (" + m.review.out + "):\n\n" + markdown.String())
+	cmd := m.sendPrompt("Review findings (" + m.review.out + "):\n\n" + markdown.String())
 	m.composer.SetValue(draft)
 	return cmd
 }

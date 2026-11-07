@@ -14,10 +14,10 @@ class StableTreeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        for d in ('tools/formal', 'docs/formal', 'pkg'):
+        for d in ('tools/formal', 'tools/formal/models', 'pkg'):
             (self.root/d).mkdir(parents=True)
         (self.root/'pkg/a.go').write_text('package pkg\nfunc actual() bool {return true}\n')
-        (self.root/'docs/formal/policy.json').write_text('{}\n')
+        (self.root/'tools/formal/models/policy.json').write_text('{}\n')
 
     def run_gate(self, checking=None, compiling=None):
         with patch.object(verify, 'source_check', side_effect=checking), \
@@ -37,8 +37,8 @@ class StableTreeTests(unittest.TestCase):
     def test_coupled_go_and_source_artifact_edit_cannot_hide_behind_refresh(self):
         def change(*args):
             (self.root/'pkg/a.go').write_text('package pkg\nfunc actual() bool {return false}\n')
-            (self.root/'docs/formal/SOURCE.bend').write_text('import Base\n')
-            (self.root/'docs/formal/policy.json').write_text('{"changed": true}\n')
+            (self.root/'tools/formal/models/SOURCE.bend').write_text('import Base\n')
+            (self.root/'tools/formal/models/policy.json').write_text('{"changed": true}\n')
         with self.assertRaisesRegex(prove.ProofError, 'inputs changed'):
             self.run_gate(compiling=change)
 

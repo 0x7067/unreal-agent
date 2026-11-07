@@ -7,19 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"unicode/utf8"
 
-	"github.com/unreallabsai/unreal-agent/harness/executionbudget"
 	"github.com/unreallabsai/unreal-agent/harness/primitives"
 )
 
 const (
 	TypeShell    Type    = "shell"
 	VersionShell Version = 3
-	// VersionShellBudget adds explicit wall thresholds; v3 remains readable and
-	// is still emitted for legacy inputs without thresholds.
-	VersionShellBudget Version = 4
 
 	ShellOutFilename = "out"
 	ShellErrFilename = "err"
@@ -39,7 +34,6 @@ const (
 )
 
 type ShellInput struct {
-	Budget    executionbudget.Policy `json:",omitzero"`
 	Command   string
 	Shell     string
 	Directory string
@@ -99,9 +93,6 @@ func NewShellSpec(
 	if maxOutputLength <= 0 || maxOutputLength > MaxOutputLength {
 		return Spec{}, errors.New("max output length is out of range")
 	}
-	if err := input.Budget.Validate(); err != nil {
-		return Spec{}, err
-	}
 	state := ShellState{
 		Input:         input,
 		BaseDirectory: baseDirectory,
@@ -116,14 +107,10 @@ func NewShellSpec(
 	if err != nil {
 		return Spec{}, fmt.Errorf("encode shell operation state: %w", err)
 	}
-	version := VersionShell
-	if input.Budget != (executionbudget.Policy{}) {
-		version = VersionShellBudget
-	}
 	return Spec{
 		MaxOutputLength: maxOutputLength,
 		Type:            TypeShell,
-		Version:         version,
+		Version:         VersionShell,
 		State:           encoded,
 	}, nil
 }
@@ -185,7 +172,7 @@ func DecodeShellState(current Operation) (ShellState, error) {
 			ErrUnsupported,
 		)
 	}
-	if current.Version != VersionShell && current.Version != VersionShellBudget {
+	if current.Version != VersionShell {
 		return ShellState{}, fmt.Errorf(
 			"advance shell operation %q: unsupported version %d: %w",
 			current.ID,
@@ -200,12 +187,6 @@ func DecodeShellState(current Operation) (ShellState, error) {
 	var state ShellState
 	if err := json.Unmarshal(current.State, &state); err != nil {
 		return ShellState{}, fmt.Errorf("decode shell operation %q state: %w", current.ID, err)
-	}
-	if err := state.Input.Budget.Validate(); err != nil {
-		return ShellState{}, err
-	}
-	if current.Version == VersionShell && state.Input.Budget != (executionbudget.Policy{}) {
-		return ShellState{}, errors.New("wall budget requires shell version 4")
 	}
 	return state, nil
 }
@@ -249,14 +230,7 @@ func (shell *Shell) dispatchPhase(paths shellPaths) (Step, error) {
 	case ShellPhaseCreateOut:
 		return shell.dispatch(createShellFile(current.ID, correlation, paths.out))
 	case ShellPhaseCreateErr:
-		// The process starts only after this create completes, so an existing
-		// file means a previous run may have started it before its checkpoint
-		// was durable. Never reuse it: that would run the command again.
-		create := createShellFile(current.ID, correlation, paths.err)
-		request := create.Data.(primitives.IOCreateRequest)
-		request.Exclusive = true
-		create.Data = request
-		return shell.dispatch(create)
+		return shell.dispatch(createShellFile(current.ID, correlation, paths.err))
 	case ShellPhaseProcess:
 		return shell.dispatch(startShellProcess(current.ID, *state, paths))
 	case ShellPhaseReadOut, ShellPhaseReadErr, ShellPhaseReadOutTail, ShellPhaseReadErrTail:
@@ -284,11 +258,7 @@ func (shell *Shell) handleAwaiting(event primitives.PrimitiveEvent) (Step, error
 		return shell.cancel()
 	}
 	if event.Type == primitives.PrimitiveEventFailed {
-		failure := shellPrimitiveFailure(event)
-		if state.Phase == ShellPhaseCreateErr && strings.Contains(failure.Error(), os.ErrExist.Error()) {
-			failure = fmt.Errorf("shell execution outcome is unknown because the process may have started before its checkpoint was recorded: %w", failure)
-		}
-		return shell.fail(failure)
+		return shell.fail(shellPrimitiveFailure(event))
 	}
 	if err := validateShellCorrelation(event, primitives.CorrelationID(state.Phase)); err != nil {
 		return shell.fail(err)
@@ -592,17 +562,7 @@ func shellPrimitiveFailure(event primitives.PrimitiveEvent) error {
 	if !ok {
 		return errors.New("shell primitive failed with an invalid result")
 	}
-	// A primitive can fail before capture files exist. Keep its diagnostics, but
-	// do not turn an empty error into a successful-looking tool result or direct
-	// the user to files that may never have been created.
-	switch strings.TrimSpace(failure.Error) {
-	case "":
-		return errors.New("shell primitive failed without an error message")
-	case "error", "unknown error":
-		return fmt.Errorf("shell primitive failed: %s", failure.Error)
-	default:
-		return errors.New(failure.Error)
-	}
+	return errors.New(failure.Error)
 }
 
 func (shell *Shell) dispatch(dispatch PrimitiveDispatch) (Step, error) {

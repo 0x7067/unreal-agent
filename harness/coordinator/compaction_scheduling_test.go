@@ -169,7 +169,7 @@ func TestCompactionResponsePreservesPendingWork(t *testing.T) {
 				current.dependencies.ContextBuilder = newStopTestRun(t, 0).current.dependencies.ContextBuilder
 			}
 			previous := current.dependencies.ContextBuilder
-			response := llm.Response{Stop: llm.StopComplete, Output: textResponse("Summary").Output}
+			response := llm.Response{Stop: llm.StopComplete}
 			if outcome == "refused" {
 				response.Stop = llm.StopRefused
 			}
@@ -189,8 +189,8 @@ func TestCompactionResponsePreservesPendingWork(t *testing.T) {
 					t.Fatal("completed compaction did not reconstruct context")
 				}
 				rebuilt := current.dependencies.ContextBuilder
-				if err := current.processModelResponse(t.Context(), modelResponseResult{turnID: "compact", response: response}); err != nil {
-					t.Fatalf("duplicate response was not ignored: %v", err)
+				if err := current.processModelResponse(t.Context(), modelResponseResult{turnID: "compact", response: response}); err == nil {
+					t.Fatal("duplicate response was persisted")
 				}
 				if current.pendingInputs() != 1 || current.dependencies.ContextBuilder != rebuilt {
 					t.Fatal("duplicate response changed pending input or context")
@@ -228,15 +228,6 @@ func TestCompactionCrashContinuation(t *testing.T) {
 				run.current.dependencies.Sessions = reopened
 				run.current.dependencies.ContextBuilder.SetModel(llm.Model{CompactionThreshold: 25_000})
 				run.start(t)
-				if stage == "turn" {
-					if err := <-run.done; !errors.Is(err, operation.ErrUnsupported) {
-						t.Fatalf("legacy unfinished summary error = %v", err)
-					}
-					if len(run.calls) != 0 {
-						t.Fatal("legacy summary retried without durable policy")
-					}
-					return
-				}
 				ordinary := 0
 				if stage == "turn" {
 					assertCompactionTurn(t, run, 1, session.TurnCompaction)
@@ -305,7 +296,7 @@ func TestAutomaticCompactionWithoutCutoffUsesOrdinaryRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		recorded, _ := recordedCompactionHistory(t)
 		appendCompactionTestItem(t, recorded, sessionstore.Item{Kind: sessionstore.ItemTurn, Data: session.Turn{ID: "small", PreviousTurnID: "B", Type: session.TurnRegular}})
-		appendCompactionTestItem(t, recorded, sessionstore.Item{Kind: sessionstore.ItemModelResponse, Data: sessionstore.ModelResponse{TurnID: "small", Response: llm.Response{Stop: llm.StopComplete, Usage: llm.Usage{InputTokens: 10_000}}}})
+		appendCompactionTestItem(t, recorded, sessionstore.Item{Kind: sessionstore.ItemModelResponse, Data: sessionstore.ModelResponse{TurnID: "small", Response: llm.Response{Usage: llm.Usage{InputTokens: 10_000}}}})
 		run := newStopTestRun(t, 0)
 		run.current.dependencies.Sessions = recorded.dependencies.Sessions
 		run.current.dependencies.ContextBuilder.SetModel(llm.Model{CompactionThreshold: 10_000})

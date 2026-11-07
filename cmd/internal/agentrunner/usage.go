@@ -27,19 +27,11 @@ Request schema (JSON object; unknown fields are rejected):
     Creates or resumes a persisted session.
   disallowed_tools: array of non-empty strings (optional)
     Static tool names excluded from model context and execution.
-  extra_allowed_tools: array of non-empty strings (optional; "Agent" enables the Agent, SendMessage and AgentControl subagent tools)
+  extra_allowed_tools: array of non-empty strings (optional; accepted but ignored)
   include_partial_messages: boolean (optional; accepted but ignored)
-
-Execution policy environment (runner policy, not an execution sandbox):
-  UNREAL_HARNESS_OPERATION_WARN_AFTER: duration; default 0 (warning disabled).
-  UNREAL_HARNESS_OPERATION_TIMEOUT: duration; default 0 (timeout disabled).
-    Expiry requests cancellation; owned work remains visible until actual drain.
-  UNREAL_HARNESS_MAX_OPERATIONS: integer; default 0 (work admission unbounded).
-    Shared in-process operation envelopes include root and graph managers, not
-    remote-process internals or all OS processes. Management admission is separate.
 `
 
-func writeUsage(flags *flag.FlagSet, suffix string) error {
+func writeUsage(flags *flag.FlagSet) error {
 	if _, err := fmt.Fprintf(flags.Output(), `Usage:
   %[1]s [options] < request.json
   %[1]s [options] 'JSON request'
@@ -55,12 +47,6 @@ Options:
 	flags.PrintDefaults()
 	if _, err := fmt.Fprint(flags.Output(), requestHelp); err != nil {
 		return fmt.Errorf("write request schema: %w", err)
-	}
-	if suffix == "" {
-		return nil
-	}
-	if _, err := fmt.Fprintf(flags.Output(), "\n%s", suffix); err != nil {
-		return fmt.Errorf("write usage suffix: %w", err)
 	}
 	return nil
 }

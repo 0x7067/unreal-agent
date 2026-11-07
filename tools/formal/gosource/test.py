@@ -84,10 +84,26 @@ class ExtractionTests(unittest.TestCase):
             }
         path.write_text(json.dumps(records, indent=2) + '\n')
 
+    def test_exact_active_product_inventory(self):
+        self.assertEqual([r['id'] for r in self.records], [
+            'local_finished', 'primitive_completed', 'remote_transition',
+            'coordinator_terminal', 'stored_terminal', 'reasoning_valid'])
+
+    def test_missing_selected_body_rejected_even_refresh(self):
+        self.replace(self.records[0]['file'], 'func localOperationFinished(',
+                     'func removedLocalOperationFinished(')
+        with self.assertRaisesRegex(RuntimeError, 'missing function local_finished'):
+            checker.check(self.root, refresh=True)
+
+    def test_missing_selected_file_rejected_even_refresh(self):
+        (self.root / self.records[0]['file']).unlink()
+        with self.assertRaisesRegex(RuntimeError, 'missing function local_finished'):
+            checker.check(self.root, refresh=True)
+
     def test_current_actual_sources_are_fresh(self):
         checker.check(self.root)
 
-    def test_all_eleven_actual_predicates_mutated_even_with_refreshed_hashes(self):
+    def test_all_six_actual_predicates_mutated_even_with_refreshed_hashes(self):
         for record in self.records:
             with self.subTest(predicate=record['id']):
                 path = self.root / record['file']
@@ -193,7 +209,7 @@ class ExtractionTests(unittest.TestCase):
             checker.check(self.root, refresh=True)
 
     def test_nested_module_rejected_on_target_ancestor(self):
-        (self.root / 'cmd/go.mod').write_text('module example.org/cmd\n')
+        (self.root / 'harness/go.mod').write_text('module example.org/harness\n')
         self.assert_rejected('nested Go module')
 
     def test_gopath_instead_of_module_mode_rejected(self):
@@ -249,12 +265,6 @@ class ExtractionTests(unittest.TestCase):
                      'func localOperationFinished(status *Status)')
         self.assert_rejected('unsupported name')
 
-    def test_pointer_projection_rejected(self):
-        self.replace('cmd/internal/workerruntime/workload_registry.go',
-                     'func terminalOperation(op operation.Operation)',
-                     'func terminalOperation(op *operation.Operation)')
-        self.assert_rejected('unsupported name')
-
     def test_build_constraint_rejected(self):
         path = self.root / self.records[0]['file']
         path.write_text('//go:build linux\n\n' + path.read_text())
@@ -264,11 +274,6 @@ class ExtractionTests(unittest.TestCase):
         path = self.root / 'harness/operation/operation.go'
         path.write_text('//go:build linux\n\n' + path.read_text())
         self.assert_rejected('build constraints unsupported')
-
-    def test_pointer_projected_status_field_rejected(self):
-        self.replace('harness/operation/operation.go', 'Status          Status',
-                     'Status          *Status')
-        self.assert_rejected('unsupported name')
 
     def test_enum_alias_rejected(self):
         self.replace('harness/operation/operation.go', 'type Status string', 'type Status = string')
