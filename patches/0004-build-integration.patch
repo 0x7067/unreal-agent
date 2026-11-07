@@ -1,4 +1,4 @@
-From b9102d9020b9adb280d4e06cc9c3eda097a4688e Mon Sep 17 00:00:00 2001
+From 1af4c52edb40bda4949801022671ed0ee4c49257 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
  <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
@@ -9,7 +9,7 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  .dockerignore                   |   2 +
  .gitattributes                  |   3 +
  .github/CODEOWNERS              |  14 +++++
- .github/workflows/ci.yml        |  77 +++++++++++++++++++++++
+ .github/workflows/ci.yml        |  79 ++++++++++++++++++++++++
  .github/workflows/release.yml   |  22 +++++--
  .github/workflows/review.yml    | 104 ++++++++++++++++++++++++++++++++
  .gitignore                      |   1 +
@@ -18,7 +18,7 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  Dockerfile                      |   1 +
  Makefile                        |  88 ++++++++++++++++++++++++++-
  cmd/unreal-agent-runner/main.go |   7 +++
- 12 files changed, 373 insertions(+), 9 deletions(-)
+ 12 files changed, 375 insertions(+), 9 deletions(-)
  create mode 100644 .gitattributes
  create mode 100644 .github/CODEOWNERS
  create mode 100644 .github/workflows/review.yml
@@ -65,10 +65,10 @@ index 0000000..305e8ec
 +/go.mod @0x7067
 +/go.sum @0x7067
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 7ccb017..ea4cc68 100644
+index 7ccb017..448907d 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -90,3 +90,80 @@ jobs:
+@@ -90,3 +90,82 @@ jobs:
        - run: make -C benchmarks/harbor smoke BUNDLE=../../bin/harbor/ci
        - run: docker build -t unreal-agent-ci .
        - run: docker run --rm unreal-agent-ci -h
@@ -148,6 +148,8 @@ index 7ccb017..ea4cc68 100644
 +          cache: false
 +      # Applying patches/ to the pinned upstream base must reproduce this tree.
 +      - name: Patch the pinned upstream base and verify it
++        env:
++          VERIFY_REF: ${{ github.event.pull_request.head.sha || github.sha }}
 +        run: script/verify-upstream.sh
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
 index 60c830a..5f15b34 100644
