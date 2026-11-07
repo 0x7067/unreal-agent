@@ -63,7 +63,7 @@ case "${1:-}" in
 	old_base=$(cat "$marker_base")
 	old_tip=$(git tag --list 'sync/pre-*' --sort=-creatordate | head -1)
 	[ -n "$old_tip" ] || die "no sync/pre-* tag found"
-	git rebase --continue || die "rebase still has unresolved conflicts"
+	GIT_EDITOR=true git rebase --continue || die "rebase still has unresolved conflicts"
 	rm -f "$marker" "$marker_base"
 	finish "$new"
 	exit 0

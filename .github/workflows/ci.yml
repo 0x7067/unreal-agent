@@ -166,4 +166,6 @@ jobs:
           cache: false
       # Applying patches/ to the pinned upstream base must reproduce this tree.
       - name: Patch the pinned upstream base and verify it
+        env:
+          VERIFY_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: script/verify-upstream.sh

@@ -103,6 +103,7 @@ cleanup() {
 	rm -rf "$tmp"
 }
 trap cleanup EXIT
+git worktree prune
 git worktree add --detach "$tmp/tree" "$pin" >/dev/null
 
 # Fixed to the pinned base so repeated refreshes are byte-stable.

@@ -7,7 +7,7 @@
 #      except for patches/ itself, which cannot be part of the series.
 #
 # Environment:
-#   VERIFY_REF       fork ref to compare against          (default: main)
+#   VERIFY_REF       fork ref to compare against          (default: HEAD)
 #   VERIFY_IDENTITY  1 to check byte-identity             (default: 1)
 #   VERIFY_VET       1 to run go vet                      (default: 1)
 #   VERIFY_TESTS     1 to run the full test suites        (default: 1)
@@ -16,7 +16,7 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-VERIFY_REF=${VERIFY_REF:-main}
+VERIFY_REF=${VERIFY_REF:-HEAD}
 VERIFY_IDENTITY=${VERIFY_IDENTITY:-1}
 VERIFY_VET=${VERIFY_VET:-1}
 VERIFY_TESTS=${VERIFY_TESTS:-1}
@@ -27,7 +27,7 @@ pin=$(tr -d '[:space:]' < script/upstream-pin)
 [ -n "$pin" ] || die "script/upstream-pin is empty"
 git cat-file -e "${pin}^{commit}" 2>/dev/null ||
 	die "pinned commit $pin is not in this repository; run: git fetch upstream --tags"
-git rev-parse --verify "${VERIFY_REF}^{commit}" >/dev/null 2>&1 ||
+verify_ref=$(git rev-parse --verify "${VERIFY_REF}^{commit}") ||
 	die "fork ref $VERIFY_REF does not exist"
 
 shopt -s nullglob
@@ -57,14 +57,14 @@ git commit -q --no-verify -m "fork patches"
 printf 'verify-upstream: patches applied\n'
 
 if [ "$VERIFY_IDENTITY" = 1 ] &&
-	git -C "$root" merge-base --is-ancestor "$pin" "$VERIFY_REF" 2>/dev/null; then
-	git -C "$root" ls-tree -r --format='%(objectmode) %(objectname) %(path)' "$VERIFY_REF" |
+	git -C "$root" merge-base --is-ancestor "$pin" "$verify_ref" 2>/dev/null; then
+	git -C "$root" ls-tree -r --format='%(objectmode) %(objectname) %(path)' "$verify_ref" |
 		LC_ALL=C sort -k3 | grep -v '^[0-9]\+ [0-9a-f]\+ patches/' >"$tmp/fork.tree" || true
 	git ls-tree -r --format='%(objectmode) %(objectname) %(path)' HEAD |
 		LC_ALL=C sort -k3 >"$tmp/applied.tree"
 	if ! diff -u "$tmp/fork.tree" "$tmp/applied.tree" >"$tmp/tree.diff"; then
 		head -50 "$tmp/tree.diff" >&2
-		die "patches do not reproduce $VERIFY_REF; run script/refresh-patches.sh"
+		die "patches do not reproduce $VERIFY_REF ($verify_ref); run script/refresh-patches.sh"
 	fi
 	printf 'verify-upstream: applied tree matches %s\n' "$VERIFY_REF"
 fi
