@@ -36,8 +36,16 @@ write_pin() { printf '%s\n' "$1" >script/upstream-pin; }
 
 finish() {
 	local new=$1
+	# The pin is tracked, so commit the bump before regenerating the series:
+	# refresh-patches refuses to run over a dirty tree.
 	write_pin "$new"
+	git add script/upstream-pin
+	git commit -q --no-verify -m "upstream-pin: advance to $new"
 	script/refresh-patches.sh
+	if [ -n "$(git status --porcelain -- patches)" ]; then
+		git add patches
+		git commit -q --no-verify -m "Refresh patch series"
+	fi
 	script/verify-upstream.sh
 	printf '\nsync-upstream: rebased onto %s and refreshed patches\n' "$new"
 	printf 'review the replay with:\n  git range-diff %s..%s %s..%s\n' \
