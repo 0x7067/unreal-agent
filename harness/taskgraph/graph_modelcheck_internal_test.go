@@ -51,6 +51,7 @@ package taskgraph
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -270,6 +271,7 @@ func mcStateKey(g Graph, taskIDs map[string]int) string {
 func TestGraphExhaustiveSafety(t *testing.T) {
 	for _, shape := range mcShapes() {
 		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
 			base, err := NewGraph(shape.name, shape.tasks, shape.concurrency)
 			if err != nil {
 				t.Fatalf("seed graph must be valid: %v", err)
@@ -357,7 +359,7 @@ func mcStateKeyEqual(a, b Graph) bool {
 	for i := range a.Nodes {
 		x, y := &a.Nodes[i], &b.Nodes[i]
 		xe, ye := strings.TrimSpace(x.Evidence) != "", strings.TrimSpace(y.Evidence) != ""
-		if x.Task.ID != y.Task.ID || mcTaskKey(x.Task) != mcTaskKey(y.Task) ||
+		if !reflect.DeepEqual(x.Task, y.Task) ||
 			x.Status != y.Status || x.Stale != y.Stale || x.Generation != y.Generation || xe != ye {
 			return false
 		}
