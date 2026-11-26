@@ -78,6 +78,7 @@ type model struct {
 	review                              reviewSetup
 	reviewing                           *exec.Cmd
 	reviewDone                          chan struct{}
+	dag                                 dagUI
 	conversation                        viewport.Model
 	details                             viewport.Model
 	detailsOpen                         bool
@@ -193,6 +194,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case reviewFinished:
 		cmd = m.finishReview(msg)
+	case dagSnapshotMsg:
+		m.applyDAGSnapshot(msg.snap)
+	case dagActionResult:
+		if msg.err != nil {
+			m.append("DAG", fmt.Sprintf("%s failed: %v", msg.label, msg.err))
+		} else {
+			m.applyDAGSnapshot(msg.snap)
+		}
 	case submitted:
 		m.sending = false
 		if msg.err != nil {
@@ -244,6 +253,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.commandPickerKey(msg) {
 			return m, nil
+		}
+		if handled, dagCmd := m.dagKey(msg); handled {
+			return m, dagCmd
 		}
 		if key.Matches(msg, reasoningKey) {
 			follow := m.followConversation()
@@ -654,7 +666,21 @@ func (m model) View() tea.View {
 		body = m.heading("", hint, m.theme.Background, m.theme.Accent, m.theme.Hint, chatWidth) + "\n" +
 			renderSurface(pane.PaddingLeft(0).PaddingBottom(1), conversation)
 	}
-	if m.detailsOpen {
+	if m.dag.open {
+		if m.dag.inspectOpen {
+			details := m.selection.render(m.details, true, m.theme)
+			title := "DAG node"
+			if m.dag.showDiff {
+				title = "DAG node diff"
+			}
+			body = strings.Repeat(" ", width) + "\n" + renderSurface(pane.PaddingLeft(0), details)
+			if m.theme.Delimiter != "" {
+				body = m.framedPane(title, "d toggle diff · Esc back · Tab input", details, m.theme.Background, width)
+			}
+		} else {
+			body = m.dagPane(width, m.conversation.Height()+2)
+		}
+	} else if m.detailsOpen {
 		details := m.selection.render(m.details, true, m.theme)
 		body = strings.Repeat(" ", width) + "\n" + renderSurface(pane.PaddingLeft(0), details)
 		if m.theme.Delimiter != "" {
@@ -664,6 +690,13 @@ func (m model) View() tea.View {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, body, m.toolPane(m.sidebarWidth(), m.conversation.Height()+2))
 	} else if m.toolsFocused {
 		body = m.toolPane(width, m.conversation.Height()+2)
+	}
+	if badge := m.dagStatusBadge(); badge != "" {
+		if indicators != "" {
+			indicators = badge + " · " + indicators
+		} else {
+			indicators = badge
+		}
 	}
 	status = ansi.Truncate(status, statusWidth-ansi.StringWidth(indicators)-1, "…")
 	status += strings.Repeat(" ", statusWidth-ansi.StringWidth(status)-ansi.StringWidth(indicators)) + indicators
@@ -691,7 +724,7 @@ func (m model) View() tea.View {
 	view.MouseMode = tea.MouseModeCellMotion
 	view.KeyboardEnhancements.ReportAlternateKeys = true
 	view.WindowTitle = "Unreal Agent"
-	if !m.toolsFocused {
+	if !m.toolsFocused && !m.dag.open {
 		view.Cursor = m.composer.Cursor()
 	}
 	if view.Cursor != nil {
@@ -708,7 +741,10 @@ func (m model) helpView(width int) string {
 	if m.hideReasoning {
 		reasoning.SetHelp("F3", "show reasoning")
 	}
-	bindings := []key.Binding{enter, tab, reasoning, quitKey, newlineKey, scrollKey}
+	bindings := []key.Binding{enter, tab, dagToggleKey, reasoning, quitKey, newlineKey, scrollKey}
+	if m.dag.open {
+		bindings = m.dagHelpBindings()
+	}
 	if m.files.open {
 		selectFile := key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "files"))
 		accept := key.NewBinding(key.WithKeys("enter", "tab"), key.WithHelp("Enter/Tab", "insert"))
@@ -748,6 +784,10 @@ func (m *model) startPrompt() tea.Cmd {
 	}
 	// Fields also permits tabs/newlines between the command and its arguments.
 	fields := strings.Fields(text)
+	if len(fields) > 0 && fields[0] == "/dag" {
+		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/dag"))
+		return m.handleDAGCommand(rest)
+	}
 	if len(fields) > 0 && fields[0] == "/review" {
 		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/review"))
 		return m.startReview(rest)

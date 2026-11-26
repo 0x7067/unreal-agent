@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/unreallabsai/unreal-agent/cmd/internal/dag"
 	"github.com/unreallabsai/unreal-agent/cmd/internal/providers"
 	"github.com/unreallabsai/unreal-agent/cmd/internal/xdgpath"
 	"github.com/unreallabsai/unreal-agent/cmd/unreal-agent-tui/internal/reasoning"
@@ -222,12 +223,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	}); err != nil {
 		return err
 	}
-	operations := operation.NewLocalOperationManager(runCtx)
-	defer func() {
-		cancel()
-		for range operations.Updates() {
-		}
-	}()
 	shell := strings.TrimSpace(getenv("SHELL"))
 	if shell == "" {
 		shell = "/bin/sh"
@@ -237,19 +232,44 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 		return err
 	}
 	skills, skillErrors := tool.DiscoverSkills(filepath.Join(workspace, ".harness", "skills"))
+	dagDir := filepath.Join(operationDirectory, "dag")
+	dagRuntime := dag.NewRuntime(runCtx, dag.RuntimeConfig{
+		Workspace: workspace,
+		StateDir:  dagDir,
+		Shell:     shell,
+		Inbox:     inputs,
+		Executor: dag.MultiExecutor{
+			Shell: dag.ShellExecutor{Shell: shell},
+			Agent: dag.NewAgentExecutor(dag.AgentExecutorConfig{
+				LLM:      client,
+				Model:    selectedModel,
+				Shell:    shell,
+				StateDir: dagDir,
+				Skills:   skills,
+			}),
+		},
+	})
+	defer dagRuntime.Close()
+	operations := operation.NewLocalOperationManager(runCtx, dag.NewRemoteJobHandler(runCtx, dagRuntime))
+	defer func() {
+		cancel()
+		for range operations.Updates() {
+		}
+	}()
 	enabled := []string{tool.BashName, tool.ViewImageName}
 	if len(skills) > 0 {
 		enabled = append(enabled, tool.SkillUseName)
 	}
-	registry := tool.NewRegistry(tool.StaticTranslators{
+	baseRegistry := tool.NewRegistry(tool.StaticTranslators{
 		Bash:      bash.New(bash.Config{Shell: shell, Directory: workspace, BaseDirectory: operationDirectory}),
 		ViewImage: viewimage.New(viewimage.Config{Directory: workspace}),
 	}, enabled...)
 	for _, skill := range skills {
-		if _, err := registry.RegisterSkill(skill); err != nil {
+		if _, err := baseRegistry.RegisterSkill(skill); err != nil {
 			return fmt.Errorf("register skill %q: %w", skill.Name, err)
 		}
 	}
+	registry := dag.WrapRegistry(baseRegistry, dag.NewTranslator())
 	builder := contextbuilder.NewBuilder(skills...)
 	builder.SetSystemPrompt("Before starting long-running tools, give the user one brief progress update in the same response as the tool calls. Do not repeat waiting messages.")
 	builder.SetModel(selectedModel)
@@ -262,6 +282,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 		ToolHeartbeatInterval: 10 * time.Minute,
 	})
 	ui := newModel(runCtx, inputs, registry, workspace, directory, opts)
+	ui.dag.runtime = dagRuntime
 	ui.review = newReviewSetup(opts, directory, string(id), append(os.Environ(), "UNREAL_HARNESS_LLM_PROVIDER="+opts.provider, "UNREAL_HARNESS_LLM_BASE_URL="+opts.baseURL))
 	for _, err := range skillErrors {
 		ui.append("Skill error", err.Error())
@@ -269,6 +290,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	screen := &mouseScreen{model: ui}
 	program := tea.NewProgram(screen,
 		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(outputTTY), tea.WithFilter(screen.filter))
+	dagUpdates, unsubDAG := dagRuntime.Subscribe()
+	defer unsubDAG()
+	go func() {
+		for snap := range dagUpdates {
+			program.Send(dagSnapshotMsg{snap: snap})
+		}
+	}()
 	observer := store.AddObserver(func(_ session.ID, item sessionstore.Item) { program.Send(item) })
 	defer store.RemoveObserver(observer)
 	done := make(chan error, 1)

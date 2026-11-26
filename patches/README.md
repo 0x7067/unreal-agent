@@ -29,10 +29,11 @@ fails loudly instead of drifting.
 | --- | --- | --- |
 | `0001-formal-models.patch` | `tools/formal/**`, root `LAWS.bend`, `PROOF.bend` | Additive, no Go imports; largest and most independent part of the delta |
 | `0002-review-product.patch` | `cmd/internal/review/**`, `cmd/internal/reviewcli/**`, `review/**`, provider selection, canaries, docs | Additive; imports only upstream public packages |
-| `0003-tui.patch` | `cmd/unreal-agent-tui/**` | The declared soft-fork: modifies ten upstream TUI files |
-| `0004-build-integration.patch` | runner `main.go` dispatch (7 lines), Makefile, goreleaser, CI, Dockerfile, lint config | Small integration surface |
-| `0005-agent-skills.patch` | `.claude/skills/verify-unreal-agent-tui/**` | Verification scripts for the TUI |
-| `0006-fork-maintenance.patch` | `script/**` | This tooling |
+| `0003-dag-engine.patch` | `cmd/internal/dag/**` | Additive; async DAG reducer, git worktree isolation/auto-apply, agent+shell executors, `RemoteJobHandler` + `Registry` wrapper |
+| `0004-tui.patch` | `cmd/unreal-agent-tui/**` | The declared soft-fork: modifies upstream TUI files (adds `/review`, `/dag`, live DAG panel) |
+| `0005-build-integration.patch` | runner `main.go` dispatch (7 lines), Makefile, goreleaser, CI, Dockerfile, lint config | Small integration surface |
+| `0006-agent-skills.patch` | `.claude/skills/verify-unreal-agent-tui/**` | Verification scripts for the TUI |
+| `0007-fork-maintenance.patch` | `script/**` | This tooling |
 
 Order matters only where code depends on code: review and formal apply before the TUI
 and the build integration that import them.

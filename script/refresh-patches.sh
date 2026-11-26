@@ -33,14 +33,16 @@ fi
 bucket_names=(
 	0001-formal-models
 	0002-review-product
-	0003-tui
-	0004-build-integration
-	0005-agent-skills
-	0006-fork-maintenance
+	0003-dag-engine
+	0004-tui
+	0005-build-integration
+	0006-agent-skills
+	0007-fork-maintenance
 )
 bucket_paths=(
 	"tools/formal LAWS.bend PROOF.bend"
 	"cmd/internal/review cmd/internal/reviewcli review cmd/internal/providers/selection.go cmd/internal/providers/selection_test.go tools/review-canary .claude/skills/verify-unreal-review"
+	"cmd/internal/dag"
 	"cmd/unreal-agent-tui"
 	"Makefile .goreleaser.yaml .github .golangci.yml .gitattributes .dockerignore Dockerfile .gitignore cmd/unreal-agent-runner"
 	".claude/skills/verify-unreal-agent-tui"
@@ -59,22 +61,27 @@ message_for() {
 			"review: add the automated code review pipeline" \
 			"Adds the review command (diff acquisition, planning, focused/planned strategies, findings, GitHub rendering) plus its offline and live canaries. Depends only on upstream public packages plus the fork's own provider selection."
 		;;
-	0003-tui)
+	0003-dag-engine)
 		printf '%s\n\n%s\n' \
-			"tui: add /review integration and presentation improvements" \
-			"Declared soft-fork: modifies ten upstream TUI files (command picker, review command, tool details, scroll coalescing, terminal-text sanitizers). Conflicts here are expected on upstream sync; git rerere is recommended."
+			"dag: add async-first DAG task decomposition engine" \
+			"Adds the pure DAG reducer, git worktree isolation with auto-apply, agent/shell node executors, async supervisor runtime, and RemoteJobHandler/Registry wrapper. Additive: no upstream harness file is touched."
 		;;
-	0004-build-integration)
+	0004-tui)
+		printf '%s\n\n%s\n' \
+			"tui: add /review and /dag integration and presentation improvements" \
+			"Declared soft-fork: modifies upstream TUI files (command picker, review command, live DAG panel/controls, tool details, scroll coalescing, terminal-text sanitizers). Conflicts here are expected on upstream sync; git rerere is recommended."
+		;;
+	0005-build-integration)
 		printf '%s\n\n%s\n' \
 			"build: integrate the review command and fork release" \
 			"Seven lines in the runner entry point dispatch the review subcommand, plus the fork's Makefile targets, release configuration, CI jobs, Dockerfile and lint config."
 		;;
-	0005-agent-skills)
+	0006-agent-skills)
 		printf '%s\n\n%s\n' \
 			"agent skills: add TUI verification scripts" \
 			"Adds the agent-facing scripts used to drive and inspect the TUI during verification."
 		;;
-	0006-fork-maintenance)
+	0007-fork-maintenance)
 		printf '%s\n\n%s\n' \
 			"maintenance: add upstream patch series tooling" \
 			"Pins the upstream base and adds the scripts that refresh, verify and rebase the fork delta. Applying the series reproduces the fork tree; CI enforces that invariant."

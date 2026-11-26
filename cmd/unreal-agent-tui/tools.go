@@ -43,6 +43,9 @@ func toolSummary(name, arguments string) string {
 	var input struct {
 		Command string `json:"command"`
 		Path    string `json:"path"`
+		Action  string `json:"action"`
+		Name    string `json:"name"`
+		NodeID  string `json:"node_id"`
 	}
 	if json.Unmarshal([]byte(arguments), &input) == nil {
 		switch name {
@@ -50,6 +53,15 @@ func toolSummary(name, arguments string) string {
 			arguments = input.Command
 		case "ViewImage":
 			arguments = input.Path
+		case "DAG":
+			parts := []string{input.Action}
+			if input.Name != "" {
+				parts = append(parts, input.Name)
+			}
+			if input.NodeID != "" {
+				parts = append(parts, input.NodeID)
+			}
+			arguments = strings.TrimSpace(strings.Join(parts, " "))
 		}
 	}
 	return ansi.Truncate(singleLine(arguments), 160, "…")

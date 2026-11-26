@@ -22,24 +22,22 @@ func (w *promptWriter) Submit(_ context.Context, input inbox.Input) error {
 	return w.err
 }
 
-func TestCommandPickerOnlyReview(t *testing.T) {
+func TestCommandPickerListsStandaloneCommands(t *testing.T) {
 	for _, palette := range []string{"turbo-vision", "lite"} {
 		t.Run(palette, func(t *testing.T) {
 			m := toolsModel(t, palette, 120, 40, 0)
 			m.composer.SetValue("/")
 			m.syncFilePicker()
 			m.resize()
-			if !m.commands.open || len(m.commands.matches) != 1 || m.commands.matches[0].name != "/review" {
+			if !m.commands.open || len(m.commands.matches) != 2 || m.commands.matches[0].name != "/dag" || m.commands.matches[1].name != "/review" {
 				t.Fatalf("commands: %+v", m.commands)
 			}
 			view := ansi.Strip(m.View().Content)
-			if !strings.Contains(view, "Commands") || !strings.Contains(view, "/review") || strings.Contains(view, "/compact") {
+			if !strings.Contains(view, "Commands") || !strings.Contains(view, "/dag") || !strings.Contains(view, "/review") || strings.Contains(view, "/compact") {
 				t.Fatalf("picker view: %s", view)
 			}
-			for _, code := range []rune{tea.KeyUp, tea.KeyDown} {
-				if !m.commandPickerKey(fileKey(code)) || m.commands.selected != 0 {
-					t.Fatal("single command selection changed")
-				}
+			if !m.commandPickerKey(fileKey(tea.KeyDown)) || m.commands.selected != 1 {
+				t.Fatal("Down did not move to /review")
 			}
 			if !m.commandPickerKey(fileKey(tea.KeyTab)) || m.composer.Value() != "/review " || m.commands.open {
 				t.Fatal("Tab did not complete")

@@ -17,6 +17,7 @@ type slashCommand struct {
 // slashCommands lists only standalone commands; other slash-prefixed text is
 // ordinary prompt input, as it is upstream.
 var slashCommands = []slashCommand{
+	{"/dag", "[pause | resume | cancel [node] | retry <node>]", "Open or control the live task DAG panel"},
 	{"/review", "[cancel | review run flags]", "Review uncommitted changes in the background"},
 }
 
