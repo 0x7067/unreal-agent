@@ -1,0 +1,3056 @@
+From ea37e16842e2d9442da82487fbad4b7426dca0fc Mon Sep 17 00:00:00 2001
+From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+Date: Tue, 6 Oct 2026 18:28:00 +0100
+Subject: [PATCH] dag: add async-first DAG task decomposition engine
+
+Adds the pure DAG reducer, git worktree isolation with auto-apply, agent/shell node executors, async supervisor runtime, and RemoteJobHandler/Registry wrapper. Additive: no upstream harness file is touched.
+---
+ cmd/internal/dag/graph.go         | 783 ++++++++++++++++++++++++++++++
+ cmd/internal/dag/graph_test.go    | 152 ++++++
+ cmd/internal/dag/runner.go        | 374 ++++++++++++++
+ cmd/internal/dag/runtime.go       | 578 ++++++++++++++++++++++
+ cmd/internal/dag/runtime_test.go  | 165 +++++++
+ cmd/internal/dag/tool.go          | 375 ++++++++++++++
+ cmd/internal/dag/tool_test.go     | 107 ++++
+ cmd/internal/dag/worktree.go      | 306 ++++++++++++
+ cmd/internal/dag/worktree_test.go | 135 ++++++
+ 9 files changed, 2975 insertions(+)
+ create mode 100644 cmd/internal/dag/graph.go
+ create mode 100644 cmd/internal/dag/graph_test.go
+ create mode 100644 cmd/internal/dag/runner.go
+ create mode 100644 cmd/internal/dag/runtime.go
+ create mode 100644 cmd/internal/dag/runtime_test.go
+ create mode 100644 cmd/internal/dag/tool.go
+ create mode 100644 cmd/internal/dag/tool_test.go
+ create mode 100644 cmd/internal/dag/worktree.go
+ create mode 100644 cmd/internal/dag/worktree_test.go
+
+diff --git a/cmd/internal/dag/graph.go b/cmd/internal/dag/graph.go
+new file mode 100644
+index 0000000..8f6f6d5
+--- /dev/null
++++ b/cmd/internal/dag/graph.go
+@@ -0,0 +1,783 @@
++// Package dag implements an async-first directed acyclic graph (DAG) task
++// decomposition engine with git worktree isolation and supervisor controls.
++package dag
++
++import (
++	"errors"
++	"fmt"
++	"slices"
++	"strings"
++	"time"
++)
++
++type NodeKind string
++
++const (
++	KindAgent NodeKind = "agent"
++	KindShell NodeKind = "shell"
++)
++
++type Isolation string
++
++const (
++	IsolationReadOnly Isolation = "read_only"
++	IsolationWorktree Isolation = "worktree"
++)
++
++type NodeStatus string
++
++const (
++	StatusPending   NodeStatus = "pending"
++	StatusRunning   NodeStatus = "running"
++	StatusCompleted NodeStatus = "completed"
++	StatusFailed    NodeStatus = "failed"
++	StatusCanceled  NodeStatus = "canceled"
++	StatusSkipped   NodeStatus = "skipped"
++)
++
++func (s NodeStatus) Terminal() bool {
++	switch s {
++	case StatusCompleted, StatusFailed, StatusCanceled, StatusSkipped:
++		return true
++	default:
++		return false
++	}
++}
++
++type DAGStatus string
++
++const (
++	DAGRunning   DAGStatus = "running"
++	DAGCompleted DAGStatus = "completed"
++	DAGFailed    DAGStatus = "failed"
++	DAGCanceled  DAGStatus = "canceled"
++)
++
++func (s DAGStatus) Terminal() bool {
++	switch s {
++	case DAGCompleted, DAGFailed, DAGCanceled:
++		return true
++	default:
++		return false
++	}
++}
++
++const (
++	DefaultConcurrency    = 4
++	MaxConcurrency        = 16
++	MaxSummaryBytes       = 12 * 1024
++	MaxDiffBytes          = 32 * 1024
++	MaxUpstreamPromptSize = 32 * 1024
++)
++
++type NodeSpec struct {
++	ID        string    `json:"id"`
++	Title     string    `json:"title,omitempty"`
++	Kind      NodeKind  `json:"kind"`
++	Isolation Isolation `json:"isolation,omitempty"`
++	DependsOn []string  `json:"depends_on,omitempty"`
++	Prompt    string    `json:"prompt,omitempty"`
++	Command   string    `json:"command,omitempty"`
++	Tools     []string  `json:"tools,omitempty"`
++	Notify    bool      `json:"notify,omitempty"`
++}
++
++type NodeOutput struct {
++	Summary    string `json:"summary,omitempty"`
++	ExitCode   *int   `json:"exit_code,omitempty"`
++	Commit     string `json:"commit,omitempty"`
++	DiffStat   string `json:"diff_stat,omitempty"`
++	Diff       string `json:"diff,omitempty"`
++	OutputPath string `json:"output_path,omitempty"`
++	Error      string `json:"error,omitempty"`
++}
++
++type NodeState struct {
++	Spec         NodeSpec   `json:"spec"`
++	Status       NodeStatus `json:"status"`
++	Attempt      int        `json:"attempt"`
++	StartedAt    time.Time  `json:"started_at,omitempty"`
++	FinishedAt   time.Time  `json:"finished_at,omitempty"`
++	Activity     string     `json:"activity,omitempty"`
++	Output       NodeOutput `json:"output,omitempty"`
++	WorktreePath string     `json:"worktree_path,omitempty"`
++}
++
++type Snapshot struct {
++	ID          string      `json:"id"`
++	Name        string      `json:"name"`
++	Status      DAGStatus   `json:"status"`
++	Concurrency int         `json:"concurrency"`
++	AutoApply   bool        `json:"auto_apply"`
++	Paused      bool        `json:"paused"`
++	Applied     bool        `json:"applied,omitempty"`
++	ApplyError  string      `json:"apply_error,omitempty"`
++	BaseCommit  string      `json:"base_commit,omitempty"`
++	Generation  uint64      `json:"generation"`
++	CreatedAt   time.Time   `json:"created_at"`
++	UpdatedAt   time.Time   `json:"updated_at"`
++	Nodes       []NodeState `json:"nodes"`
++	Layers      [][]string  `json:"layers"`
++}
++
++type Graph struct {
++	ID          string
++	Name        string
++	Status      DAGStatus
++	Concurrency int
++	AutoApply   bool
++	Paused      bool
++	Applied     bool
++	ApplyError  string
++	BaseCommit  string
++	Generation  uint64
++	CreatedAt   time.Time
++	UpdatedAt   time.Time
++
++	nodes map[string]*NodeState
++	order []string
++}
++
++func normalizeSpec(spec NodeSpec) (NodeSpec, error) {
++	spec.ID = strings.TrimSpace(spec.ID)
++	spec.Title = strings.TrimSpace(spec.Title)
++	spec.Prompt = strings.TrimSpace(spec.Prompt)
++	spec.Command = strings.TrimSpace(spec.Command)
++	if spec.ID == "" {
++		return NodeSpec{}, errors.New("node id must not be empty")
++	}
++	if strings.ContainsAny(spec.ID, " \t\r\n/\\:") {
++		return NodeSpec{}, fmt.Errorf("node id %q contains invalid characters", spec.ID)
++	}
++	if spec.Title == "" {
++		spec.Title = spec.ID
++	}
++	switch spec.Kind {
++	case KindAgent:
++		if spec.Prompt == "" {
++			return NodeSpec{}, fmt.Errorf("agent node %q requires prompt", spec.ID)
++		}
++		if spec.Command != "" {
++			return NodeSpec{}, fmt.Errorf("agent node %q must not set command", spec.ID)
++		}
++	case KindShell:
++		if spec.Command == "" {
++			return NodeSpec{}, fmt.Errorf("shell node %q requires command", spec.ID)
++		}
++		if spec.Prompt != "" {
++			return NodeSpec{}, fmt.Errorf("shell node %q must not set prompt", spec.ID)
++		}
++	default:
++		return NodeSpec{}, fmt.Errorf("node %q has unsupported kind %q (want %q or %q)", spec.ID, spec.Kind, KindAgent, KindShell)
++	}
++	if spec.Isolation == "" {
++		spec.Isolation = IsolationReadOnly
++	}
++	switch spec.Isolation {
++	case IsolationReadOnly, IsolationWorktree:
++	default:
++		return NodeSpec{}, fmt.Errorf("node %q has unsupported isolation %q (want %q or %q)", spec.ID, spec.Isolation, IsolationReadOnly, IsolationWorktree)
++	}
++	seenDep := make(map[string]struct{}, len(spec.DependsOn))
++	deps := make([]string, 0, len(spec.DependsOn))
++	for _, dep := range spec.DependsOn {
++		dep = strings.TrimSpace(dep)
++		if dep == "" {
++			return NodeSpec{}, fmt.Errorf("node %q has empty dependency", spec.ID)
++		}
++		if dep == spec.ID {
++			return NodeSpec{}, fmt.Errorf("node %q cannot depend on itself", spec.ID)
++		}
++		if _, dup := seenDep[dep]; dup {
++			return NodeSpec{}, fmt.Errorf("node %q has duplicate dependency %q", spec.ID, dep)
++		}
++		seenDep[dep] = struct{}{}
++		deps = append(deps, dep)
++	}
++	spec.DependsOn = deps
++	spec.Tools = slices.Clone(spec.Tools)
++	return spec, nil
++}
++
++func NewGraph(id, name string, specs []NodeSpec, concurrency int, autoApply bool, now time.Time) (*Graph, error) {
++	id = strings.TrimSpace(id)
++	name = strings.TrimSpace(name)
++	if id == "" {
++		return nil, errors.New("dag id must not be empty")
++	}
++	if name == "" {
++		name = id
++	}
++	if len(specs) == 0 {
++		return nil, errors.New("dag requires at least one node")
++	}
++	if concurrency <= 0 {
++		concurrency = DefaultConcurrency
++	}
++	if concurrency > MaxConcurrency {
++		concurrency = MaxConcurrency
++	}
++	g := &Graph{
++		ID:          id,
++		Name:        name,
++		Status:      DAGRunning,
++		Concurrency: concurrency,
++		AutoApply:   autoApply,
++		Generation:  1,
++		CreatedAt:   now,
++		UpdatedAt:   now,
++		nodes:       make(map[string]*NodeState, len(specs)),
++		order:       make([]string, 0, len(specs)),
++	}
++	for _, raw := range specs {
++		spec, err := normalizeSpec(raw)
++		if err != nil {
++			return nil, err
++		}
++		if _, exists := g.nodes[spec.ID]; exists {
++			return nil, fmt.Errorf("duplicate node id %q", spec.ID)
++		}
++		g.nodes[spec.ID] = &NodeState{Spec: spec, Status: StatusPending}
++		g.order = append(g.order, spec.ID)
++	}
++	if err := validateDAG(g.nodes, g.order); err != nil {
++		return nil, err
++	}
++	return g, nil
++}
++
++func validateDAG(nodes map[string]*NodeState, order []string) error {
++	inDegree := make(map[string]int, len(nodes))
++	dependents := make(map[string][]string, len(nodes))
++	for _, id := range order {
++		n := nodes[id]
++		inDegree[id] = len(n.Spec.DependsOn)
++		for _, dep := range n.Spec.DependsOn {
++			if _, ok := nodes[dep]; !ok {
++				return fmt.Errorf("node %q depends on unknown node %q", id, dep)
++			}
++			dependents[dep] = append(dependents[dep], id)
++		}
++	}
++	queue := make([]string, 0, len(order))
++	for _, id := range order {
++		if inDegree[id] == 0 {
++			queue = append(queue, id)
++		}
++	}
++	visited := 0
++	for len(queue) > 0 {
++		cur := queue[0]
++		queue = queue[1:]
++		visited++
++		for _, next := range dependents[cur] {
++			inDegree[next]--
++			if inDegree[next] == 0 {
++				queue = append(queue, next)
++			}
++		}
++	}
++	if visited != len(order) {
++		return errors.New("dag contains a dependency cycle")
++	}
++	return nil
++}
++
++func (g *Graph) Node(id string) (NodeState, bool) {
++	n, ok := g.nodes[id]
++	if !ok {
++		return NodeState{}, false
++	}
++	return cloneNodeState(*n), true
++}
++
++func (g *Graph) TopologicalLayers() [][]string {
++	depth := make(map[string]int, len(g.nodes))
++	var compute func(string) int
++	compute = func(id string) int {
++		if d, ok := depth[id]; ok {
++			return d
++		}
++		maxDep := -1
++		for _, dep := range g.nodes[id].Spec.DependsOn {
++			if d := compute(dep); d > maxDep {
++				maxDep = d
++			}
++		}
++		depth[id] = maxDep + 1
++		return depth[id]
++	}
++	maxLayer := 0
++	for _, id := range g.order {
++		if d := compute(id); d > maxLayer {
++			maxLayer = d
++		}
++	}
++	layers := make([][]string, maxLayer+1)
++	for _, id := range g.order {
++		d := depth[id]
++		layers[d] = append(layers[d], id)
++	}
++	return layers
++}
++
++func (g *Graph) RunningCount() int {
++	count := 0
++	for _, id := range g.order {
++		if g.nodes[id].Status == StatusRunning {
++			count++
++		}
++	}
++	return count
++}
++
++// ReadyNodes returns pending node IDs whose dependencies are all completed,
++// capped by available concurrency slots. Returns nil if paused or terminal.
++func (g *Graph) ReadyNodes() []string {
++	if g.Paused || g.Status.Terminal() {
++		return nil
++	}
++	slots := g.Concurrency - g.RunningCount()
++	if slots <= 0 {
++		return nil
++	}
++	var ready []string
++	for _, id := range g.order {
++		if len(ready) >= slots {
++			break
++		}
++		n := g.nodes[id]
++		if n.Status != StatusPending {
++			continue
++		}
++		allDone := true
++		for _, dep := range n.Spec.DependsOn {
++			if g.nodes[dep].Status != StatusCompleted {
++				allDone = false
++				break
++			}
++		}
++		if allDone {
++			ready = append(ready, id)
++		}
++	}
++	return ready
++}
++
++func (g *Graph) StartNode(id string, worktreePath string, now time.Time) error {
++	n, ok := g.nodes[id]
++	if !ok {
++		return fmt.Errorf("unknown node %q", id)
++	}
++	if n.Status != StatusPending {
++		return fmt.Errorf("node %q is %s, cannot start", id, n.Status)
++	}
++	n.Status = StatusRunning
++	n.Attempt++
++	n.StartedAt = now
++	n.FinishedAt = time.Time{}
++	n.Activity = "starting"
++	n.Output = NodeOutput{}
++	n.WorktreePath = worktreePath
++	g.touch(now)
++	return nil
++}
++
++func (g *Graph) UpdateActivity(id, activity string, now time.Time) {
++	if n, ok := g.nodes[id]; ok && n.Status == StatusRunning {
++		n.Activity = activity
++		g.UpdatedAt = now
++	}
++}
++
++func (g *Graph) CompleteNode(id string, out NodeOutput, now time.Time) error {
++	n, ok := g.nodes[id]
++	if !ok {
++		return fmt.Errorf("unknown node %q", id)
++	}
++	if n.Status != StatusRunning {
++		return fmt.Errorf("node %q is %s, cannot complete", id, n.Status)
++	}
++	n.Status = StatusCompleted
++	n.FinishedAt = now
++	n.Activity = ""
++	n.Output = out
++	g.recomputeStatus()
++	g.touch(now)
++	return nil
++}
++
++func (g *Graph) FailNode(id string, out NodeOutput, now time.Time) error {
++	n, ok := g.nodes[id]
++	if !ok {
++		return fmt.Errorf("unknown node %q", id)
++	}
++	if n.Status != StatusRunning && n.Status != StatusPending {
++		return fmt.Errorf("node %q is %s, cannot fail", id, n.Status)
++	}
++	n.Status = StatusFailed
++	n.FinishedAt = now
++	n.Activity = ""
++	n.Output = out
++	for _, desc := range g.descendants(id) {
++		dn := g.nodes[desc]
++		if dn.Status == StatusPending {
++			dn.Status = StatusSkipped
++			dn.FinishedAt = now
++			dn.Output = NodeOutput{Error: fmt.Sprintf("skipped because upstream node %q failed", id)}
++		}
++	}
++	g.recomputeStatus()
++	g.touch(now)
++	return nil
++}
++
++// CancelNode marks id and its non-terminal descendants canceled, returning any
++// node IDs that were actively running and must be stopped by the runtime.
++func (g *Graph) CancelNode(id, reason string, now time.Time) ([]string, error) {
++	if _, ok := g.nodes[id]; !ok {
++		return nil, fmt.Errorf("unknown node %q", id)
++	}
++	if reason == "" {
++		reason = "canceled"
++	}
++	targets := append([]string{id}, g.descendants(id)...)
++	var stopRunning []string
++	for _, tid := range targets {
++		tn := g.nodes[tid]
++		if tn.Status == StatusCompleted || tn.Status == StatusFailed || tn.Status == StatusCanceled {
++			continue
++		}
++		if tn.Status == StatusRunning {
++			stopRunning = append(stopRunning, tid)
++		}
++		tn.Status = StatusCanceled
++		tn.FinishedAt = now
++		tn.Activity = ""
++		if tid == id {
++			tn.Output = NodeOutput{Error: reason}
++		} else {
++			tn.Output = NodeOutput{Error: fmt.Sprintf("canceled because upstream node %q was canceled", id)}
++		}
++	}
++	g.recomputeStatus()
++	g.touch(now)
++	return stopRunning, nil
++}
++
++func (g *Graph) CancelAll(reason string, now time.Time) []string {
++	if reason == "" {
++		reason = "dag canceled"
++	}
++	var stopRunning []string
++	for _, id := range g.order {
++		n := g.nodes[id]
++		if n.Status.Terminal() {
++			continue
++		}
++		if n.Status == StatusRunning {
++			stopRunning = append(stopRunning, id)
++		}
++		n.Status = StatusCanceled
++		n.FinishedAt = now
++		n.Activity = ""
++		n.Output = NodeOutput{Error: reason}
++	}
++	g.Status = DAGCanceled
++	g.touch(now)
++	return stopRunning
++}
++
++// Amend atomically adds new nodes or updates pending/failed nodes.
++// Running or completed nodes cannot be modified.
++func (g *Graph) Amend(specs []NodeSpec, now time.Time) error {
++	if len(specs) == 0 {
++		return errors.New("amend requires at least one node")
++	}
++	candidate := make(map[string]*NodeState, len(g.nodes)+len(specs))
++	for id, n := range g.nodes {
++		cp := cloneNodeState(*n)
++		candidate[id] = &cp
++	}
++	candidateOrder := slices.Clone(g.order)
++
++	seenInBatch := make(map[string]struct{}, len(specs))
++	for _, raw := range specs {
++		spec, err := normalizeSpec(raw)
++		if err != nil {
++			return err
++		}
++		if _, dup := seenInBatch[spec.ID]; dup {
++			return fmt.Errorf("duplicate node id %q in amend", spec.ID)
++		}
++		seenInBatch[spec.ID] = struct{}{}
++		if existing, exists := candidate[spec.ID]; exists {
++			if existing.Status == StatusRunning || existing.Status == StatusCompleted {
++				return fmt.Errorf("cannot amend %s node %q", existing.Status, spec.ID)
++			}
++			existing.Spec = spec
++			existing.Status = StatusPending
++			existing.Output = NodeOutput{}
++			existing.FinishedAt = time.Time{}
++		} else {
++			candidate[spec.ID] = &NodeState{Spec: spec, Status: StatusPending}
++			candidateOrder = append(candidateOrder, spec.ID)
++		}
++	}
++	if err := validateDAG(candidate, candidateOrder); err != nil {
++		return err
++	}
++	g.nodes = candidate
++	g.order = candidateOrder
++	g.Applied = false
++	g.ApplyError = ""
++	g.recomputeStatus()
++	g.touch(now)
++	return nil
++}
++
++// Retry resets a failed or canceled node (and its skipped/canceled descendants
++// that have no other failed/canceled dependencies) back to pending.
++func (g *Graph) Retry(id, prompt, command string, now time.Time) error {
++	n, ok := g.nodes[id]
++	if !ok {
++		return fmt.Errorf("unknown node %q", id)
++	}
++	if n.Status != StatusFailed && n.Status != StatusCanceled {
++		return fmt.Errorf("node %q is %s; only failed or canceled nodes can be retried", id, n.Status)
++	}
++	spec := n.Spec
++	if strings.TrimSpace(prompt) != "" {
++		if spec.Kind != KindAgent {
++			return fmt.Errorf("cannot set prompt on %s node %q", spec.Kind, id)
++		}
++		spec.Prompt = strings.TrimSpace(prompt)
++	}
++	if strings.TrimSpace(command) != "" {
++		if spec.Kind != KindShell {
++			return fmt.Errorf("cannot set command on %s node %q", spec.Kind, id)
++		}
++		spec.Command = strings.TrimSpace(command)
++	}
++	n.Spec = spec
++	n.Status = StatusPending
++	n.Output = NodeOutput{}
++	n.FinishedAt = time.Time{}
++	n.Activity = ""
++
++	for _, desc := range g.descendants(id) {
++		dn := g.nodes[desc]
++		if dn.Status != StatusSkipped && dn.Status != StatusCanceled {
++			continue
++		}
++		blocked := false
++		for _, dep := range dn.Spec.DependsOn {
++			ds := g.nodes[dep].Status
++			if ds == StatusFailed || ds == StatusCanceled || ds == StatusSkipped {
++				blocked = true
++				break
++			}
++		}
++		if !blocked {
++			dn.Status = StatusPending
++			dn.Output = NodeOutput{}
++			dn.FinishedAt = time.Time{}
++			dn.Activity = ""
++		}
++	}
++	g.Applied = false
++	g.ApplyError = ""
++	g.recomputeStatus()
++	g.touch(now)
++	return nil
++}
++
++func (g *Graph) SetPaused(paused bool, now time.Time) {
++	if g.Paused != paused {
++		g.Paused = paused
++		g.touch(now)
++	}
++}
++
++// ParentCommits returns the git commit SHAs of direct dependencies that
++// produced a worktree commit, in dependency declaration order.
++func (g *Graph) ParentCommits(id string) []string {
++	n, ok := g.nodes[id]
++	if !ok {
++		return nil
++	}
++	var commits []string
++	seen := make(map[string]struct{})
++	for _, dep := range n.Spec.DependsOn {
++		if c := g.nodes[dep].Output.Commit; c != "" {
++			if _, dup := seen[c]; !dup {
++				seen[c] = struct{}{}
++				commits = append(commits, c)
++			}
++		}
++	}
++	return commits
++}
++
++// TerminalWorktreeCommits returns the commit SHAs of completed worktree nodes
++// that have no completed worktree descendants (i.e. the commits to auto-apply).
++func (g *Graph) TerminalWorktreeCommits() []string {
++	hasWorktreeChild := make(map[string]bool)
++	for _, id := range g.order {
++		n := g.nodes[id]
++		if n.Status != StatusCompleted || n.Output.Commit == "" {
++			continue
++		}
++		for _, dep := range n.Spec.DependsOn {
++			hasWorktreeChild[dep] = true
++		}
++	}
++	var commits []string
++	seen := make(map[string]struct{})
++	for _, id := range g.order {
++		n := g.nodes[id]
++		if n.Status != StatusCompleted || n.Output.Commit == "" || hasWorktreeChild[id] {
++			continue
++		}
++		if _, dup := seen[n.Output.Commit]; !dup {
++			seen[n.Output.Commit] = struct{}{}
++			commits = append(commits, n.Output.Commit)
++		}
++	}
++	return commits
++}
++
++func (g *Graph) FormatUpstreamContext(id string) string {
++	n, ok := g.nodes[id]
++	if !ok || len(n.Spec.DependsOn) == 0 {
++		return ""
++	}
++	var b strings.Builder
++	b.WriteString("<upstream_results>\n")
++	for _, depID := range n.Spec.DependsOn {
++		dep := g.nodes[depID]
++		fmt.Fprintf(&b, "<node id=%q title=%q kind=%q status=%q", dep.Spec.ID, dep.Spec.Title, dep.Spec.Kind, dep.Status)
++		if dep.Output.Commit != "" {
++			fmt.Fprintf(&b, " commit=%q", dep.Output.Commit)
++		}
++		if dep.Output.ExitCode != nil {
++			fmt.Fprintf(&b, " exit_code=%d", *dep.Output.ExitCode)
++		}
++		b.WriteString(">\n")
++		if dep.Output.DiffStat != "" {
++			b.WriteString("Diff stat:\n")
++			b.WriteString(dep.Output.DiffStat)
++			if !strings.HasSuffix(dep.Output.DiffStat, "\n") {
++				b.WriteByte('\n')
++			}
++		}
++		if dep.Output.Summary != "" {
++			b.WriteString(dep.Output.Summary)
++			if !strings.HasSuffix(dep.Output.Summary, "\n") {
++				b.WriteByte('\n')
++			}
++		}
++		b.WriteString("</node>\n")
++	}
++	b.WriteString("</upstream_results>\n")
++	res := b.String()
++	if len(res) > MaxUpstreamPromptSize {
++		res = res[:MaxUpstreamPromptSize] + "\n...[truncated]\n</upstream_results>\n"
++	}
++	return res
++}
++
++func (g *Graph) Snapshot() Snapshot {
++	nodes := make([]NodeState, 0, len(g.order))
++	for _, id := range g.order {
++		nodes = append(nodes, cloneNodeState(*g.nodes[id]))
++	}
++	return Snapshot{
++		ID:          g.ID,
++		Name:        g.Name,
++		Status:      g.Status,
++		Concurrency: g.Concurrency,
++		AutoApply:   g.AutoApply,
++		Paused:      g.Paused,
++		Applied:     g.Applied,
++		ApplyError:  g.ApplyError,
++		BaseCommit:  g.BaseCommit,
++		Generation:  g.Generation,
++		CreatedAt:   g.CreatedAt,
++		UpdatedAt:   g.UpdatedAt,
++		Nodes:       nodes,
++		Layers:      g.TopologicalLayers(),
++	}
++}
++
++func (g *Graph) recomputeStatus() {
++	anyActive := false
++	anyFailed := false
++	anyCanceled := false
++	for _, id := range g.order {
++		switch g.nodes[id].Status {
++		case StatusPending, StatusRunning:
++			anyActive = true
++		case StatusFailed:
++			anyFailed = true
++		case StatusCanceled:
++			anyCanceled = true
++		}
++	}
++	switch {
++	case anyActive:
++		g.Status = DAGRunning
++	case anyFailed:
++		g.Status = DAGFailed
++	case anyCanceled:
++		g.Status = DAGCanceled
++	default:
++		g.Status = DAGCompleted
++	}
++}
++
++func (g *Graph) descendants(root string) []string {
++	children := make(map[string][]string, len(g.nodes))
++	for _, id := range g.order {
++		for _, dep := range g.nodes[id].Spec.DependsOn {
++			children[dep] = append(children[dep], id)
++		}
++	}
++	seen := make(map[string]bool)
++	queue := append([]string(nil), children[root]...)
++	var out []string
++	for len(queue) > 0 {
++		cur := queue[0]
++		queue = queue[1:]
++		if seen[cur] {
++			continue
++		}
++		seen[cur] = true
++		out = append(out, cur)
++		queue = append(queue, children[cur]...)
++	}
++	return out
++}
++
++func (g *Graph) touch(now time.Time) {
++	g.Generation++
++	g.UpdatedAt = now
++}
++
++func cloneNodeState(n NodeState) NodeState {
++	n.Spec.DependsOn = slices.Clone(n.Spec.DependsOn)
++	n.Spec.Tools = slices.Clone(n.Spec.Tools)
++	if n.Output.ExitCode != nil {
++		code := *n.Output.ExitCode
++		n.Output.ExitCode = &code
++	}
++	return n
++}
++
++func BoundText(s string, maxBytes int) string {
++	if maxBytes <= 0 || len(s) <= maxBytes {
++		return s
++	}
++	half := maxBytes / 2
++	return s[:half] + fmt.Sprintf("\n...[omitted %d bytes]...\n", len(s)-maxBytes) + s[len(s)-half:]
++}
+diff --git a/cmd/internal/dag/graph_test.go b/cmd/internal/dag/graph_test.go
+new file mode 100644
+index 0000000..4a96fec
+--- /dev/null
++++ b/cmd/internal/dag/graph_test.go
+@@ -0,0 +1,152 @@
++package dag
++
++import (
++	"slices"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestGraphValidationAndLayers(t *testing.T) {
++	now := time.Unix(1000, 0)
++	g, err := NewGraph("dag-1", "refactor", []NodeSpec{
++		{ID: "a", Kind: KindAgent, Prompt: "audit auth"},
++		{ID: "b", Kind: KindAgent, Prompt: "audit billing"},
++		{ID: "c", Kind: KindAgent, Isolation: IsolationWorktree, DependsOn: []string{"a", "b"}, Prompt: "implement"},
++		{ID: "d", Kind: KindShell, Isolation: IsolationWorktree, DependsOn: []string{"c"}, Command: "go test ./..."},
++	}, 2, true, now)
++	if err != nil {
++		t.Fatalf("NewGraph: %v", err)
++	}
++	layers := g.TopologicalLayers()
++	want := [][]string{{"a", "b"}, {"c"}, {"d"}}
++	if len(layers) != len(want) {
++		t.Fatalf("layers = %v, want %v", layers, want)
++	}
++	for i := range want {
++		if !slices.Equal(layers[i], want[i]) {
++			t.Fatalf("layer %d = %v, want %v", i, layers[i], want[i])
++		}
++	}
++	ready := g.ReadyNodes()
++	if !slices.Equal(ready, []string{"a", "b"}) {
++		t.Fatalf("ready = %v, want [a b]", ready)
++	}
++}
++
++func TestGraphRejectsCyclesAndBadSpecs(t *testing.T) {
++	now := time.Unix(1000, 0)
++	cases := []struct {
++		name  string
++		specs []NodeSpec
++	}{
++		{"empty", nil},
++		{"self-cycle", []NodeSpec{{ID: "a", Kind: KindShell, Command: "true", DependsOn: []string{"a"}}}},
++		{"two-cycle", []NodeSpec{
++			{ID: "a", Kind: KindShell, Command: "true", DependsOn: []string{"b"}},
++			{ID: "b", Kind: KindShell, Command: "true", DependsOn: []string{"a"}},
++		}},
++		{"missing-dep", []NodeSpec{{ID: "a", Kind: KindShell, Command: "true", DependsOn: []string{"nope"}}}},
++		{"agent-no-prompt", []NodeSpec{{ID: "a", Kind: KindAgent}}},
++		{"shell-no-cmd", []NodeSpec{{ID: "a", Kind: KindShell}}},
++		{"bad-isolation", []NodeSpec{{ID: "a", Kind: KindShell, Command: "true", Isolation: "bogus"}}},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			if _, err := NewGraph("dag-1", "test", tc.specs, 2, true, now); err == nil {
++				t.Fatalf("expected error for %s", tc.name)
++			}
++		})
++	}
++}
++
++func TestGraphFailSkipRetryAndAmend(t *testing.T) {
++	now := time.Unix(1000, 0)
++	g, err := NewGraph("dag-1", "pipeline", []NodeSpec{
++		{ID: "a", Kind: KindAgent, Isolation: IsolationWorktree, Prompt: "edit a"},
++		{ID: "b", Kind: KindShell, Isolation: IsolationWorktree, DependsOn: []string{"a"}, Command: "go test"},
++	}, 2, true, now)
++	if err != nil {
++		t.Fatalf("NewGraph: %v", err)
++	}
++	if err := g.StartNode("a", "/tmp/wt-a", now); err != nil {
++		t.Fatalf("StartNode: %v", err)
++	}
++	if err := g.FailNode("a", NodeOutput{Error: "compile failed"}, now.Add(time.Second)); err != nil {
++		t.Fatalf("FailNode: %v", err)
++	}
++	if g.Status != DAGFailed {
++		t.Fatalf("status = %s, want failed", g.Status)
++	}
++	nb, _ := g.Node("b")
++	if nb.Status != StatusSkipped {
++		t.Fatalf("node b status = %s, want skipped", nb.Status)
++	}
++
++	// Retry node a with updated prompt should unblock b back to pending.
++	if err := g.Retry("a", "edit a carefully", "", now.Add(2*time.Second)); err != nil {
++		t.Fatalf("Retry: %v", err)
++	}
++	if g.Status != DAGRunning {
++		t.Fatalf("status after retry = %s, want running", g.Status)
++	}
++	na, _ := g.Node("a")
++	nb, _ = g.Node("b")
++	if na.Status != StatusPending || na.Spec.Prompt != "edit a carefully" {
++		t.Fatalf("unexpected node a after retry: %+v", na)
++	}
++	if nb.Status != StatusPending {
++		t.Fatalf("node b after retry = %s, want pending", nb.Status)
++	}
++
++	// Complete a and amend graph to add c depending on b.
++	_ = g.StartNode("a", "/tmp/wt-a", now.Add(3*time.Second))
++	_ = g.CompleteNode("a", NodeOutput{Summary: "edited a", Commit: "sha-a"}, now.Add(4*time.Second))
++	if err := g.Amend([]NodeSpec{
++		{ID: "c", Kind: KindShell, DependsOn: []string{"b"}, Command: "echo done"},
++	}, now.Add(5*time.Second)); err != nil {
++		t.Fatalf("Amend add: %v", err)
++	}
++	// Cannot amend completed node a.
++	if err := g.Amend([]NodeSpec{
++		{ID: "a", Kind: KindAgent, Prompt: "mutate completed"},
++	}, now.Add(6*time.Second)); err == nil {
++		t.Fatalf("expected error amending completed node")
++	}
++
++	// Upstream context for b includes a's summary and commit.
++	ctxText := g.FormatUpstreamContext("b")
++	if !strings.Contains(ctxText, "edited a") || !strings.Contains(ctxText, "sha-a") {
++		t.Fatalf("unexpected upstream context: %s", ctxText)
++	}
++}
++
++func TestGraphCancelCascadesAndTerminalCommits(t *testing.T) {
++	now := time.Unix(1000, 0)
++	g, err := NewGraph("dag-1", "fan", []NodeSpec{
++		{ID: "a", Kind: KindAgent, Isolation: IsolationWorktree, Prompt: "a"},
++		{ID: "b", Kind: KindAgent, Isolation: IsolationWorktree, DependsOn: []string{"a"}, Prompt: "b"},
++		{ID: "c", Kind: KindAgent, Isolation: IsolationWorktree, Prompt: "c"},
++	}, 4, true, now)
++	if err != nil {
++		t.Fatalf("NewGraph: %v", err)
++	}
++	_ = g.StartNode("a", "", now)
++	_ = g.StartNode("c", "", now)
++	_ = g.CompleteNode("a", NodeOutput{Commit: "sha-a"}, now)
++	_ = g.StartNode("b", "", now)
++	_ = g.CompleteNode("b", NodeOutput{Commit: "sha-b"}, now)
++
++	stopped, err := g.CancelNode("c", "user canceled", now)
++	if err != nil {
++		t.Fatalf("CancelNode: %v", err)
++	}
++	if !slices.Equal(stopped, []string{"c"}) {
++		t.Fatalf("stopped = %v, want [c]", stopped)
++	}
++	// Terminal worktree commits should only include sha-b (not sha-a which has child b).
++	commits := g.TerminalWorktreeCommits()
++	if !slices.Equal(commits, []string{"sha-b"}) {
++		t.Fatalf("terminal commits = %v, want [sha-b]", commits)
++	}
++}
+diff --git a/cmd/internal/dag/runner.go b/cmd/internal/dag/runner.go
+new file mode 100644
+index 0000000..6fc2c1f
+--- /dev/null
++++ b/cmd/internal/dag/runner.go
+@@ -0,0 +1,374 @@
++package dag
++
++import (
++	"bytes"
++	"context"
++	"encoding/json/v2"
++	"errors"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"sync"
++	"time"
++	"uuid"
++
++	"github.com/unreallabsai/unreal-agent/harness/contextbuilder"
++	"github.com/unreallabsai/unreal-agent/harness/coordinator"
++	"github.com/unreallabsai/unreal-agent/harness/inbox"
++	"github.com/unreallabsai/unreal-agent/harness/llm"
++	"github.com/unreallabsai/unreal-agent/harness/operation"
++	"github.com/unreallabsai/unreal-agent/harness/session"
++	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
++	"github.com/unreallabsai/unreal-agent/harness/sessionstore/localfile"
++	"github.com/unreallabsai/unreal-agent/harness/tool"
++	"github.com/unreallabsai/unreal-agent/harness/tool/bash"
++	"github.com/unreallabsai/unreal-agent/harness/tool/viewimage"
++)
++
++type NodeExecRequest struct {
++	DAGID           string
++	Node            NodeSpec
++	WorkDir         string
++	BaseCommit      string
++	UpstreamContext string
++	UpstreamEnv     []string
++	MergedConflict  bool
++	OutputDir       string
++	OnActivity      func(string)
++}
++
++type NodeExecutor interface {
++	Execute(ctx context.Context, req NodeExecRequest) (NodeOutput, error)
++}
++
++type MultiExecutor struct {
++	Shell NodeExecutor
++	Agent NodeExecutor
++}
++
++func (m MultiExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeOutput, error) {
++	switch req.Node.Kind {
++	case KindShell:
++		if m.Shell == nil {
++			return NodeOutput{Error: "shell executor is not configured"}, errors.New("shell executor is not configured")
++		}
++		return m.Shell.Execute(ctx, req)
++	case KindAgent:
++		if m.Agent == nil {
++			return NodeOutput{Error: "agent executor is not configured"}, errors.New("agent executor is not configured")
++		}
++		return m.Agent.Execute(ctx, req)
++	default:
++		err := fmt.Errorf("unsupported node kind %q", req.Node.Kind)
++		return NodeOutput{Error: err.Error()}, err
++	}
++}
++
++// ShellExecutor runs shell nodes directly via the configured shell.
++type ShellExecutor struct {
++	Shell string
++}
++
++func (e ShellExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeOutput, error) {
++	shell := strings.TrimSpace(e.Shell)
++	if shell == "" {
++		shell = "/bin/sh"
++	}
++	if req.OnActivity != nil {
++		req.OnActivity("$ " + firstLine(req.Node.Command))
++	}
++	cmd := exec.CommandContext(ctx, shell, "-c", req.Node.Command)
++	cmd.Dir = req.WorkDir
++	cmd.Env = append(os.Environ(), req.UpstreamEnv...)
++
++	var buf bytes.Buffer
++	cmd.Stdout = &buf
++	cmd.Stderr = &buf
++
++	err := cmd.Run()
++	exitCode := 0
++	if err != nil {
++		var exitErr *exec.ExitError
++		if errors.As(err, &exitErr) {
++			exitCode = exitErr.ExitCode()
++		} else {
++			exitCode = -1
++		}
++	}
++
++	raw := buf.String()
++	outputPath := ""
++	if req.OutputDir != "" {
++		_ = os.MkdirAll(req.OutputDir, 0o700)
++		outputPath = filepath.Join(req.OutputDir, sanitizePathPart(req.Node.ID)+".log")
++		_ = os.WriteFile(outputPath, []byte(raw), 0o600)
++	}
++
++	out := NodeOutput{
++		Summary:    BoundText(strings.TrimSpace(raw), MaxSummaryBytes),
++		ExitCode:   &exitCode,
++		OutputPath: outputPath,
++	}
++	if err != nil {
++		out.Error = fmt.Sprintf("command exited with code %d: %v", exitCode, err)
++		return out, err
++	}
++	return out, nil
++}
++
++// AgentExecutorConfig configures child Coordinator execution for agent nodes.
++type AgentExecutorConfig struct {
++	LLM      llm.Adapter
++	Model    llm.Model
++	Shell    string
++	StateDir string
++	Skills   []tool.Skill
++}
++
++// AgentExecutor runs an agent node as a scoped child Coordinator session with
++// its own isolated session store and without the DAG tool (preventing recursion).
++type AgentExecutor struct {
++	cfg AgentExecutorConfig
++}
++
++func NewAgentExecutor(cfg AgentExecutorConfig) *AgentExecutor {
++	return &AgentExecutor{cfg: cfg}
++}
++
++func (e *AgentExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeOutput, error) {
++	if e.cfg.LLM == nil {
++		err := errors.New("agent executor has no LLM adapter configured")
++		return NodeOutput{Error: err.Error()}, err
++	}
++	shell := strings.TrimSpace(e.cfg.Shell)
++	if shell == "" {
++		shell = "/bin/sh"
++	}
++	sessionDir := filepath.Join(req.OutputDir, "session-"+sanitizePathPart(req.Node.ID)+"-"+uuid.New().String()[:8])
++	opDir := filepath.Join(sessionDir, "operations")
++	if err := os.MkdirAll(opDir, 0o700); err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++	store, err := localfile.New(sessionDir)
++	if err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++	sid := session.ID(uuid.New().String())
++	snapshot, err := store.Create(ctx, sid)
++	if err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++
++	runCtx, cancel := context.WithCancel(ctx)
++	defer cancel()
++
++	inputs, err := inbox.New(runCtx, nil)
++	if err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++	operations := operation.NewLocalOperationManager(runCtx)
++	defer func() {
++		cancel()
++		for range operations.Updates() {
++		}
++	}()
++
++	enabled := childEnabledTools(req.Node.Tools, len(e.cfg.Skills) > 0)
++	registry := tool.NewRegistry(tool.StaticTranslators{
++		Bash:      bash.New(bash.Config{Shell: shell, Directory: req.WorkDir, BaseDirectory: opDir}),
++		ViewImage: viewimage.New(viewimage.Config{Directory: req.WorkDir}),
++	}, enabled...)
++	for _, skill := range e.cfg.Skills {
++		_, _ = registry.RegisterSkill(skill)
++	}
++
++	builder := contextbuilder.NewBuilder(e.cfg.Skills...)
++	builder.SetSystemPrompt(childSystemPrompt(req))
++	builder.SetModel(e.cfg.Model)
++	for _, def := range registry.StaticDefinitions() {
++		builder.AddTool(def.Tool)
++	}
++
++	settingsPayload, err := json.Marshal(inbox.ControlMessage{
++		Mode: inbox.UpdateSettings,
++		Parameters: inbox.Settings{
++			Model:               e.cfg.Model.ID,
++			CompactionThreshold: new(e.cfg.Model.CompactionThreshold),
++			ReasoningEffort:     e.cfg.Model.ReasoningEffort,
++		},
++	})
++	if err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++	if err := inputs.Submit(runCtx, inbox.Input{
++		ID: inbox.ID(uuid.New().String()), Kind: inbox.InputControl, Payload: settingsPayload,
++	}); err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++
++	prompt := buildAgentPrompt(req)
++	promptPayload, err := json.Marshal(prompt)
++	if err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++	if err := inputs.Submit(runCtx, inbox.Input{
++		ID: inbox.ID(uuid.New().String()), Kind: inbox.InputExternal, Payload: promptPayload,
++	}); err != nil {
++		return NodeOutput{Error: err.Error()}, err
++	}
++
++	var mu sync.Mutex
++	var lastMessage string
++	var modelErr string
++	stopSubmitted := false
++
++	submitStopWhenIdle := func() {
++		mu.Lock()
++		if stopSubmitted {
++			mu.Unlock()
++			return
++		}
++		stopSubmitted = true
++		mu.Unlock()
++		payload, err := json.Marshal(inbox.ControlMessage{Mode: inbox.StopWhenIdle, Reason: "dag node finished"})
++		if err != nil {
++			return
++		}
++		_ = inputs.Submit(runCtx, inbox.Input{
++			ID: inbox.ID(uuid.New().String()), Kind: inbox.InputControl, Payload: payload,
++		})
++	}
++
++	obs := store.AddObserver(func(_ session.ID, item sessionstore.Item) {
++		resp, ok := item.Data.(sessionstore.ModelResponse)
++		if !ok {
++			return
++		}
++		hasToolCalls := false
++		var textParts []string
++		for _, out := range resp.Response.Output {
++			switch v := out.Data.(type) {
++			case llm.Message:
++				if strings.TrimSpace(v.Text) != "" {
++					textParts = append(textParts, v.Text)
++				}
++			case llm.ToolCall:
++				hasToolCalls = true
++				if req.OnActivity != nil {
++					req.OnActivity(fmt.Sprintf("tool %s", v.Name))
++				}
++			}
++		}
++		mu.Lock()
++		if len(textParts) > 0 {
++			lastMessage = strings.Join(textParts, "\n\n")
++		}
++		if resp.Response.Failure != nil {
++			modelErr = resp.Response.Failure.Message
++		}
++		mu.Unlock()
++		if !hasToolCalls {
++			submitStopWhenIdle()
++		}
++	})
++	defer store.RemoveObserver(obs)
++
++	if req.OnActivity != nil {
++		req.OnActivity("thinking")
++	}
++
++	coord := coordinator.New(coordinator.Dependencies{
++		SessionID:             sid,
++		Restored:              sessionstore.ResumeState{Snapshot: snapshot},
++		Sessions:              store,
++		Inbox:                 inputs,
++		Operations:            operations,
++		Tools:                 registry,
++		ContextBuilder:        builder,
++		LLM:                   e.cfg.LLM,
++		ToolHeartbeatInterval: 10 * time.Minute,
++	})
++	runErr := coord.Run(runCtx)
++
++	mu.Lock()
++	summary := BoundText(strings.TrimSpace(lastMessage), MaxSummaryBytes)
++	failure := modelErr
++	mu.Unlock()
++
++	outputPath := filepath.Join(sessionDir, "summary.txt")
++	_ = os.WriteFile(outputPath, []byte(summary), 0o600)
++
++	out := NodeOutput{
++		Summary:    summary,
++		OutputPath: outputPath,
++	}
++	if runErr != nil && !errors.Is(runErr, context.Canceled) {
++		out.Error = runErr.Error()
++		return out, runErr
++	}
++	if ctx.Err() != nil {
++		out.Error = ctx.Err().Error()
++		return out, ctx.Err()
++	}
++	if failure != "" {
++		out.Error = failure
++		return out, errors.New(failure)
++	}
++	return out, nil
++}
++
++func childEnabledTools(requested []string, hasSkills bool) []string {
++	if len(requested) == 0 {
++		out := []string{tool.BashName, tool.ViewImageName}
++		if hasSkills {
++			out = append(out, tool.SkillUseName)
++		}
++		return out
++	}
++	out := make([]string, 0, len(requested))
++	for _, name := range requested {
++		switch name {
++		case tool.BashName, tool.ViewImageName, tool.SkillUseName:
++			out = append(out, name)
++		}
++	}
++	return out
++}
++
++func childSystemPrompt(req NodeExecRequest) string {
++	var b strings.Builder
++	b.WriteString("You are a scoped worker executing one node of a task DAG. ")
++	b.WriteString("Complete the assigned task thoroughly and return a concise, concrete summary of what you found or changed.")
++	if req.Node.Isolation == IsolationReadOnly {
++		b.WriteString(" This node is read-only: do not modify files in the workspace.")
++	} else {
++		b.WriteString(" You are working in an isolated git worktree; make clean edits directly in the workspace.")
++	}
++	return b.String()
++}
++
++func buildAgentPrompt(req NodeExecRequest) string {
++	var b strings.Builder
++	if req.UpstreamContext != "" {
++		b.WriteString(req.UpstreamContext)
++		b.WriteByte('\n')
++	}
++	if req.MergedConflict {
++		b.WriteString("NOTE: Merging multiple upstream worktree branches produced git merge conflicts in this worktree. Inspect `git status` and resolve all conflict markers as part of your task.\n\n")
++	}
++	b.WriteString(req.Node.Prompt)
++	return b.String()
++}
++
++func firstLine(s string) string {
++	s = strings.TrimSpace(s)
++	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
++		s = s[:idx]
++	}
++	if len(s) > 64 {
++		return s[:64] + "…"
++	}
++	return s
++}
+diff --git a/cmd/internal/dag/runtime.go b/cmd/internal/dag/runtime.go
+new file mode 100644
+index 0000000..a940a55
+--- /dev/null
++++ b/cmd/internal/dag/runtime.go
+@@ -0,0 +1,578 @@
++package dag
++
++import (
++	"context"
++	"encoding/json/v2"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++	"slices"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++	"uuid"
++
++	"github.com/unreallabsai/unreal-agent/harness/inbox"
++)
++
++type RuntimeConfig struct {
++	Workspace string
++	StateDir  string
++	Shell     string
++	Inbox     inbox.Writer
++	Executor  NodeExecutor
++}
++
++type StartRequest struct {
++	Name        string     `json:"name"`
++	Nodes       []NodeSpec `json:"nodes"`
++	Concurrency int        `json:"concurrency,omitempty"`
++	AutoApply   *bool      `json:"auto_apply,omitempty"`
++}
++
++type runningNode struct {
++	cancel context.CancelFunc
++	done   chan struct{}
++}
++
++type waiter struct {
++	dagID  string
++	after  uint64
++	notify chan Snapshot
++}
++
++type Runtime struct {
++	ctx       context.Context
++	cancel    context.CancelFunc
++	workspace string
++	stateDir  string
++	inbox     inbox.Writer
++	executor  NodeExecutor
++	worktrees *WorktreeManager
++
++	mu          sync.Mutex
++	graphs      map[string]*Graph
++	order       []string
++	running     map[string]map[string]*runningNode // dagID -> nodeID -> handle
++	subscribers map[uint64]chan Snapshot
++	nextSubID   uint64
++	waiters     []*waiter
++	wg          sync.WaitGroup
++}
++
++func NewRuntime(parentCtx context.Context, cfg RuntimeConfig) *Runtime {
++	ctx, cancel := context.WithCancel(parentCtx)
++	stateDir := cfg.StateDir
++	if stateDir == "" {
++		stateDir = filepath.Join(os.TempDir(), "unreal-agent-dag")
++	}
++	executor := cfg.Executor
++	if executor == nil {
++		executor = MultiExecutor{Shell: ShellExecutor{Shell: cfg.Shell}}
++	}
++	return &Runtime{
++		ctx:         ctx,
++		cancel:      cancel,
++		workspace:   cfg.Workspace,
++		stateDir:    stateDir,
++		inbox:       cfg.Inbox,
++		executor:    executor,
++		worktrees:   NewWorktreeManager(cfg.Workspace, filepath.Join(stateDir, "worktrees")),
++		graphs:      make(map[string]*Graph),
++		running:     make(map[string]map[string]*runningNode),
++		subscribers: make(map[uint64]chan Snapshot),
++	}
++}
++
++func (r *Runtime) Close() {
++	r.cancel()
++	r.wg.Wait()
++}
++
++func (r *Runtime) Subscribe() (<-chan Snapshot, func()) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	r.nextSubID++
++	id := r.nextSubID
++	ch := make(chan Snapshot, 32)
++	r.subscribers[id] = ch
++	return ch, func() {
++		r.mu.Lock()
++		defer r.mu.Unlock()
++		if sub, ok := r.subscribers[id]; ok {
++			delete(r.subscribers, id)
++			close(sub)
++		}
++	}
++}
++
++func (r *Runtime) Start(ctx context.Context, req StartRequest) (Snapshot, error) {
++	autoApply := true
++	if req.AutoApply != nil {
++		autoApply = *req.AutoApply
++	}
++	dagID := "dag-" + uuid.New().String()[:8]
++	now := time.Now()
++	g, err := NewGraph(dagID, req.Name, req.Nodes, req.Concurrency, autoApply, now)
++	if err != nil {
++		return Snapshot{}, err
++	}
++
++	// Capture base git state (including uncommitted WIP) if any node uses worktree isolation.
++	needsWorktree := false
++	for _, spec := range req.Nodes {
++		if spec.Isolation == IsolationWorktree {
++			needsWorktree = true
++			break
++		}
++	}
++	if needsWorktree && r.worktrees.IsGit() {
++		base, err := r.worktrees.CaptureBase(ctx)
++		if err != nil {
++			return Snapshot{}, fmt.Errorf("capture workspace base commit: %w", err)
++		}
++		g.BaseCommit = base
++	}
++
++	r.mu.Lock()
++	r.graphs[dagID] = g
++	r.order = append(r.order, dagID)
++	r.running[dagID] = make(map[string]*runningNode)
++	r.scheduleLocked(g)
++	snap := g.Snapshot()
++	r.broadcastLocked(snap, false)
++	r.mu.Unlock()
++
++	return snap, nil
++}
++
++func (r *Runtime) Status(dagID string) (Snapshot, error) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	g, err := r.resolveGraphLocked(dagID)
++	if err != nil {
++		return Snapshot{}, err
++	}
++	return g.Snapshot(), nil
++}
++
++func (r *Runtime) List() []Snapshot {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	out := make([]Snapshot, 0, len(r.order))
++	for _, id := range r.order {
++		out = append(out, r.graphs[id].Snapshot())
++	}
++	return out
++}
++
++func (r *Runtime) Amend(dagID string, nodes []NodeSpec) (Snapshot, error) {
++	r.mu.Lock()
++	g, err := r.resolveGraphLocked(dagID)
++	if err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	if err := g.Amend(nodes, time.Now()); err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	if g.BaseCommit == "" && r.worktrees.IsGit() {
++		for _, spec := range nodes {
++			if spec.Isolation == IsolationWorktree {
++				r.mu.Unlock()
++				base, capErr := r.worktrees.CaptureBase(r.ctx)
++				r.mu.Lock()
++				if capErr == nil && g.BaseCommit == "" {
++					g.BaseCommit = base
++				}
++				break
++			}
++		}
++	}
++	r.scheduleLocked(g)
++	snap := g.Snapshot()
++	r.broadcastLocked(snap, false)
++	r.mu.Unlock()
++	return snap, nil
++}
++
++func (r *Runtime) Retry(dagID, nodeID, prompt, command string) (Snapshot, error) {
++	r.mu.Lock()
++	g, err := r.resolveGraphLocked(dagID)
++	if err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	if err := g.Retry(nodeID, prompt, command, time.Now()); err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	r.scheduleLocked(g)
++	snap := g.Snapshot()
++	r.broadcastLocked(snap, false)
++	r.mu.Unlock()
++	return snap, nil
++}
++
++func (r *Runtime) Cancel(dagID, nodeID, reason string) (Snapshot, error) {
++	r.mu.Lock()
++	g, err := r.resolveGraphLocked(dagID)
++	if err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	var toStop []string
++	if strings.TrimSpace(nodeID) == "" {
++		toStop = g.CancelAll(reason, time.Now())
++	} else {
++		toStop, err = g.CancelNode(nodeID, reason, time.Now())
++		if err != nil {
++			r.mu.Unlock()
++			return Snapshot{}, err
++		}
++	}
++	for _, nid := range toStop {
++		if handle := r.running[g.ID][nid]; handle != nil {
++			handle.cancel()
++		}
++	}
++	r.scheduleLocked(g)
++	snap := g.Snapshot()
++	r.broadcastLocked(snap, snap.Status.Terminal())
++	r.mu.Unlock()
++	return snap, nil
++}
++
++func (r *Runtime) SetPaused(dagID string, paused bool) (Snapshot, error) {
++	r.mu.Lock()
++	g, err := r.resolveGraphLocked(dagID)
++	if err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	g.SetPaused(paused, time.Now())
++	if !paused {
++		r.scheduleLocked(g)
++	}
++	snap := g.Snapshot()
++	r.broadcastLocked(snap, false)
++	r.mu.Unlock()
++	return snap, nil
++}
++
++// Wait blocks until the DAG hits its next milestone (terminal state, node
++// failure, or notify-enabled node completion) or until ctx/timeout expires.
++func (r *Runtime) Wait(ctx context.Context, dagID string, timeout time.Duration) (Snapshot, error) {
++	r.mu.Lock()
++	g, err := r.resolveGraphLocked(dagID)
++	if err != nil {
++		r.mu.Unlock()
++		return Snapshot{}, err
++	}
++	snap := g.Snapshot()
++	if snap.Status.Terminal() {
++		r.mu.Unlock()
++		return snap, nil
++	}
++	w := &waiter{
++		dagID:  g.ID,
++		after:  snap.Generation,
++		notify: make(chan Snapshot, 1),
++	}
++	r.waiters = append(r.waiters, w)
++	r.mu.Unlock()
++
++	defer func() {
++		r.mu.Lock()
++		r.waiters = slices.DeleteFunc(r.waiters, func(x *waiter) bool { return x == w })
++		r.mu.Unlock()
++	}()
++
++	var timer <-chan time.Time
++	if timeout > 0 {
++		t := time.NewTimer(timeout)
++		defer t.Stop()
++		timer = t.C
++	}
++	select {
++	case updated := <-w.notify:
++		return updated, nil
++	case <-timer:
++		return r.Status(g.ID)
++	case <-ctx.Done():
++		return Snapshot{}, ctx.Err()
++	}
++}
++
++func (r *Runtime) resolveGraphLocked(dagID string) (*Graph, error) {
++	dagID = strings.TrimSpace(dagID)
++	if dagID == "" {
++		if len(r.order) == 0 {
++			return nil, errors.New("no DAG has been started")
++		}
++		dagID = r.order[len(r.order)-1]
++	}
++	g, ok := r.graphs[dagID]
++	if !ok {
++		return nil, fmt.Errorf("unknown dag_id %q", dagID)
++	}
++	return g, nil
++}
++
++func (r *Runtime) scheduleLocked(g *Graph) {
++	ready := g.ReadyNodes()
++	for _, nodeID := range ready {
++		nodeState, ok := g.Node(nodeID)
++		if !ok {
++			continue
++		}
++		if err := g.StartNode(nodeID, "", time.Now()); err != nil {
++			continue
++		}
++		parentCommits := g.ParentCommits(nodeID)
++		upstreamCtx := g.FormatUpstreamContext(nodeID)
++		upstreamEnv := buildUpstreamEnv(g, nodeState.Spec.DependsOn)
++		baseCommit := g.BaseCommit
++
++		nodeCtx, nodeCancel := context.WithCancel(r.ctx)
++		handle := &runningNode{cancel: nodeCancel, done: make(chan struct{})}
++		r.running[g.ID][nodeID] = handle
++
++		r.wg.Go(func() {
++			defer close(handle.done)
++			defer nodeCancel()
++			r.executeNode(nodeCtx, g.ID, nodeState.Spec, baseCommit, parentCommits, upstreamCtx, upstreamEnv)
++		})
++	}
++}
++
++func (r *Runtime) executeNode(
++	ctx context.Context,
++	dagID string,
++	spec NodeSpec,
++	baseCommit string,
++	parentCommits []string,
++	upstreamCtx string,
++	upstreamEnv []string,
++) {
++	workDir := r.workspace
++	wtPath := ""
++	mergedConflict := false
++	lockedFallback := false
++
++	if spec.Isolation == IsolationWorktree {
++		if r.worktrees.IsGit() {
++			var err error
++			wtPath, mergedConflict, err = r.worktrees.CreateWorktree(ctx, dagID, spec.ID, baseCommit, parentCommits)
++			if err != nil {
++				r.finishNode(dagID, spec.ID, wtPath, NodeOutput{Error: err.Error()}, err)
++				return
++			}
++			workDir = wtPath
++			r.mu.Lock()
++			if g, ok := r.graphs[dagID]; ok {
++				if n, exists := g.nodes[spec.ID]; exists {
++					n.WorktreePath = wtPath
++				}
++			}
++			r.mu.Unlock()
++		} else {
++			r.worktrees.LockFallback()
++			lockedFallback = true
++		}
++	}
++	if lockedFallback {
++		defer r.worktrees.UnlockFallback()
++	}
++
++	outputDir := filepath.Join(r.stateDir, "runs", sanitizePathPart(dagID))
++	out, execErr := r.executor.Execute(ctx, NodeExecRequest{
++		DAGID:           dagID,
++		Node:            spec,
++		WorkDir:         workDir,
++		BaseCommit:      baseCommit,
++		UpstreamContext: upstreamCtx,
++		UpstreamEnv:     upstreamEnv,
++		MergedConflict:  mergedConflict,
++		OutputDir:       outputDir,
++		OnActivity: func(activity string) {
++			r.mu.Lock()
++			if g, ok := r.graphs[dagID]; ok {
++				g.UpdateActivity(spec.ID, activity, time.Now())
++				r.broadcastLocked(g.Snapshot(), false)
++			}
++			r.mu.Unlock()
++		},
++	})
++
++	if execErr == nil && spec.Isolation == IsolationWorktree && wtPath != "" {
++		commitBase := baseCommit
++		if len(parentCommits) == 1 {
++			commitBase = parentCommits[0]
++		}
++		sha, stat, diff, commitErr := r.worktrees.CommitWorktree(ctx, wtPath, commitBase, fmt.Sprintf("dag %s node %s", dagID, spec.ID))
++		if commitErr != nil {
++			out.Error = commitErr.Error()
++			execErr = commitErr
++		} else {
++			out.Commit = sha
++			out.DiffStat = stat
++			out.Diff = diff
++		}
++	}
++
++	r.finishNode(dagID, spec.ID, wtPath, out, execErr)
++}
++
++func (r *Runtime) finishNode(dagID, nodeID, wtPath string, out NodeOutput, execErr error) {
++	r.mu.Lock()
++	g, ok := r.graphs[dagID]
++	if !ok {
++		r.mu.Unlock()
++		return
++	}
++	delete(r.running[dagID], nodeID)
++
++	nodeState, exists := g.Node(nodeID)
++	if !exists || nodeState.Status != StatusRunning {
++		// Already canceled while in-flight; clean up worktree if any.
++		r.mu.Unlock()
++		if wtPath != "" {
++			_ = r.worktrees.RemoveWorktree(context.Background(), wtPath)
++		}
++		return
++	}
++
++	now := time.Now()
++	milestone := false
++	var eventNote string
++	if execErr != nil {
++		_ = g.FailNode(nodeID, out, now)
++		milestone = true
++		eventNote = fmt.Sprintf("DAG %q (%s): node %q failed: %s", g.Name, g.ID, nodeID, firstLine(out.Error))
++		if wtPath != "" {
++			go func() { _ = r.worktrees.RemoveWorktree(context.Background(), wtPath) }()
++		}
++	} else {
++		_ = g.CompleteNode(nodeID, out, now)
++		if nodeState.Spec.Notify {
++			milestone = true
++			eventNote = fmt.Sprintf("DAG %q (%s): node %q completed.", g.Name, g.ID, nodeID)
++		}
++	}
++
++	r.scheduleLocked(g)
++
++	// Auto-apply if the DAG just finished cleanly.
++	shouldAutoApply := g.Status == DAGCompleted && g.AutoApply && !g.Applied
++	var applyBase string
++	var applyCommits []string
++	var cleanupPaths []string
++	if shouldAutoApply {
++		applyBase = g.BaseCommit
++		applyCommits = g.TerminalWorktreeCommits()
++		for _, n := range g.nodes {
++			if n.WorktreePath != "" {
++				cleanupPaths = append(cleanupPaths, n.WorktreePath)
++			}
++		}
++	}
++	r.mu.Unlock()
++
++	if shouldAutoApply {
++		applyErr := r.worktrees.AutoApply(r.ctx, applyBase, applyCommits)
++		r.mu.Lock()
++		if applyErr != nil {
++			g.ApplyError = applyErr.Error()
++			eventNote = fmt.Sprintf("DAG %q (%s) completed, but auto-apply hit a conflict: %s", g.Name, g.ID, applyErr.Error())
++		} else {
++			g.Applied = true
++			eventNote = fmt.Sprintf("DAG %q (%s) completed cleanly and auto-applied changes.", g.Name, g.ID)
++			for _, p := range cleanupPaths {
++				_ = r.worktrees.RemoveWorktree(context.Background(), p)
++			}
++		}
++		g.touch(time.Now())
++		snap := g.Snapshot()
++		r.broadcastLocked(snap, true)
++		r.mu.Unlock()
++		r.notifySupervisor(snap, eventNote)
++		return
++	}
++
++	r.mu.Lock()
++	if g.Status.Terminal() {
++		milestone = true
++		if eventNote == "" {
++			eventNote = fmt.Sprintf("DAG %q (%s) finished with status %s.", g.Name, g.ID, g.Status)
++		}
++	}
++	snap := g.Snapshot()
++	r.broadcastLocked(snap, milestone)
++	r.mu.Unlock()
++
++	if milestone && eventNote != "" {
++		r.notifySupervisor(snap, eventNote)
++	}
++}
++
++func (r *Runtime) broadcastLocked(snap Snapshot, milestone bool) {
++	for _, ch := range r.subscribers {
++		select {
++		case ch <- snap:
++		default:
++			// Drop stale frame if subscriber is slow; next update carries full state.
++		}
++	}
++	if milestone {
++		for _, w := range r.waiters {
++			if w.dagID == snap.ID && snap.Generation > w.after {
++				select {
++				case w.notify <- snap:
++				default:
++				}
++			}
++		}
++	}
++}
++
++func (r *Runtime) notifySupervisor(snap Snapshot, summary string) {
++	if r.inbox == nil {
++		return
++	}
++	msg := fmt.Sprintf("[DAG event] %s\nUse `DAG` with action=\"status\" and dag_id=%q for details.", summary, snap.ID)
++	payload, err := json.Marshal(msg)
++	if err != nil {
++		return
++	}
++	eventID := inbox.ID("dag:" + snap.ID + ":gen:" + strconv.FormatUint(snap.Generation, 10))
++	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
++	defer cancel()
++	_ = r.inbox.Submit(ctx, inbox.Input{
++		ID:      eventID,
++		Kind:    inbox.InputExternal,
++		Payload: payload,
++	})
++}
++
++func buildUpstreamEnv(g *Graph, deps []string) []string {
++	var env []string
++	for _, depID := range deps {
++		n, ok := g.nodes[depID]
++		if !ok {
++			continue
++		}
++		prefix := "DAG_DEP_" + strings.ToUpper(sanitizePathPart(depID)) + "_"
++		env = append(env, prefix+"STATUS="+string(n.Status))
++		if n.Output.Commit != "" {
++			env = append(env, prefix+"COMMIT="+n.Output.Commit)
++		}
++		if n.Output.OutputPath != "" {
++			env = append(env, prefix+"OUTPUT_FILE="+n.Output.OutputPath)
++		}
++	}
++	return env
++}
+diff --git a/cmd/internal/dag/runtime_test.go b/cmd/internal/dag/runtime_test.go
+new file mode 100644
+index 0000000..e88fb1f
+--- /dev/null
++++ b/cmd/internal/dag/runtime_test.go
+@@ -0,0 +1,165 @@
++package dag
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/unreallabsai/unreal-agent/harness/inbox"
++)
++
++type fakeInbox struct {
++	mu     sync.Mutex
++	inputs []inbox.Input
++	ch     chan inbox.Input
++}
++
++func newFakeInbox() *fakeInbox {
++	return &fakeInbox{ch: make(chan inbox.Input, 16)}
++}
++
++func (f *fakeInbox) Submit(_ context.Context, in inbox.Input) error {
++	f.mu.Lock()
++	f.inputs = append(f.inputs, in)
++	f.mu.Unlock()
++	select {
++	case f.ch <- in:
++	default:
++	}
++	return nil
++}
++
++type funcExecutor struct {
++	fn func(ctx context.Context, req NodeExecRequest) (NodeOutput, error)
++}
++
++func (f funcExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeOutput, error) {
++	return f.fn(ctx, req)
++}
++
++func TestRuntimeAsyncExecutionDataFlowAndAutoApply(t *testing.T) {
++	ctx := context.Background()
++	repo := initTestRepo(t)
++	in := newFakeInbox()
++
++	var mu sync.Mutex
++	var gotUpstream string
++	exec := funcExecutor{fn: func(_ context.Context, req NodeExecRequest) (NodeOutput, error) {
++		switch req.Node.ID {
++		case "audit":
++			return NodeOutput{Summary: "found bug in auth.go"}, nil
++		case "fix":
++			mu.Lock()
++			gotUpstream = req.UpstreamContext
++			mu.Unlock()
++			if err := os.WriteFile(filepath.Join(req.WorkDir, "auth.go"), []byte("package auth\n"), 0o644); err != nil {
++				return NodeOutput{Error: err.Error()}, err
++			}
++			return NodeOutput{Summary: "fixed auth.go"}, nil
++		default:
++			return NodeOutput{}, errors.New("unexpected node")
++		}
++	}}
++
++	rt := NewRuntime(ctx, RuntimeConfig{
++		Workspace: repo,
++		StateDir:  t.TempDir(),
++		Inbox:     in,
++		Executor:  exec,
++	})
++	defer rt.Close()
++
++	snap, err := rt.Start(ctx, StartRequest{
++		Name: "auth-fix",
++		Nodes: []NodeSpec{
++			{ID: "audit", Kind: KindAgent, Isolation: IsolationReadOnly, Prompt: "audit auth"},
++			{ID: "fix", Kind: KindAgent, Isolation: IsolationWorktree, DependsOn: []string{"audit"}, Prompt: "fix auth"},
++		},
++	})
++	if err != nil {
++		t.Fatalf("Start: %v", err)
++	}
++	if snap.ID == "" {
++		t.Fatalf("expected non-empty dag id")
++	}
++
++	final, err := rt.Wait(ctx, snap.ID, 5*time.Second)
++	if err != nil {
++		t.Fatalf("Wait: %v", err)
++	}
++	if final.Status != DAGCompleted {
++		t.Fatalf("final status = %s, want completed (%+v)", final.Status, final)
++	}
++	if !final.Applied {
++		t.Fatalf("expected Applied=true, apply_error=%q", final.ApplyError)
++	}
++	mu.Lock()
++	upstream := gotUpstream
++	mu.Unlock()
++	if !strings.Contains(upstream, "found bug in auth.go") {
++		t.Fatalf("downstream node did not receive upstream summary: %q", upstream)
++	}
++	// Verify auto-apply wrote auth.go into the main repo.
++	data, err := os.ReadFile(filepath.Join(repo, "auth.go"))
++	if err != nil || string(data) != "package auth\n" {
++		t.Fatalf("auth.go not auto-applied: %q, %v", string(data), err)
++	}
++	// Verify supervisor inbox received a completion event.
++	select {
++	case ev := <-in.ch:
++		if !strings.Contains(string(ev.Payload), "completed cleanly") {
++			t.Fatalf("unexpected inbox payload: %s", string(ev.Payload))
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("timed out waiting for supervisor inbox event")
++	}
++}
++
++func TestRuntimePauseRetryAndShellExecutor(t *testing.T) {
++	ctx := context.Background()
++	dir := t.TempDir()
++	in := newFakeInbox()
++
++	rt := NewRuntime(ctx, RuntimeConfig{
++		Workspace: dir,
++		StateDir:  t.TempDir(),
++		Shell:     "/bin/sh",
++		Inbox:     in,
++	})
++	defer rt.Close()
++
++	snap, err := rt.Start(ctx, StartRequest{
++		Name: "shell-retry",
++		Nodes: []NodeSpec{
++			{ID: "step1", Kind: KindShell, Command: "exit 1"},
++			{ID: "step2", Kind: KindShell, DependsOn: []string{"step1"}, Command: "echo ok"},
++		},
++	})
++	if err != nil {
++		t.Fatalf("Start: %v", err)
++	}
++	failed, err := rt.Wait(ctx, snap.ID, 5*time.Second)
++	if err != nil {
++		t.Fatalf("Wait: %v", err)
++	}
++	if failed.Status != DAGFailed {
++		t.Fatalf("status = %s, want failed", failed.Status)
++	}
++
++	// Retry step1 with a passing command; step2 should unblock and complete.
++	if _, err := rt.Retry(snap.ID, "step1", "", "echo fixed"); err != nil {
++		t.Fatalf("Retry: %v", err)
++	}
++	done, err := rt.Wait(ctx, snap.ID, 5*time.Second)
++	if err != nil {
++		t.Fatalf("Wait after retry: %v", err)
++	}
++	if done.Status != DAGCompleted {
++		t.Fatalf("status after retry = %s, want completed", done.Status)
++	}
++}
+diff --git a/cmd/internal/dag/tool.go b/cmd/internal/dag/tool.go
+new file mode 100644
+index 0000000..ae32216
+--- /dev/null
++++ b/cmd/internal/dag/tool.go
+@@ -0,0 +1,375 @@
++package dag
++
++import (
++	"context"
++	"encoding/json/v2"
++	"fmt"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/unreallabsai/unreal-agent/harness/llm"
++	"github.com/unreallabsai/unreal-agent/harness/operation"
++	"github.com/unreallabsai/unreal-agent/harness/tool"
++)
++
++const (
++	ToolName             = "DAG"
++	RemoteJobPlanType    = operation.RemoteJobPlanType("dag")
++	RemoteJobPlanVersion = operation.RemoteJobPlanVersion(1)
++)
++
++type toolArguments struct {
++	Action         string     `json:"action"`
++	DAGID          string     `json:"dag_id,omitempty"`
++	Name           string     `json:"name,omitempty"`
++	Nodes          []NodeSpec `json:"nodes,omitempty"`
++	NodeID         string     `json:"node_id,omitempty"`
++	Prompt         string     `json:"prompt,omitempty"`
++	Command        string     `json:"command,omitempty"`
++	Reason         string     `json:"reason,omitempty"`
++	Concurrency    int        `json:"concurrency,omitempty"`
++	AutoApply      *bool      `json:"auto_apply,omitempty"`
++	TimeoutSeconds int        `json:"timeout_seconds,omitempty"`
++}
++
++// ToolDefinition returns the model-facing schema for the async supervisor DAG tool.
++func ToolDefinition() tool.Definition {
++	return tool.Definition{
++		Tool: llm.Tool{
++			Type: llm.ToolFunction,
++			Name: ToolName,
++			Description: "Decompose and supervise asynchronous work as a DAG of parallel agent and shell nodes. " +
++				"Actions: start (non-blocking launch), status (inspect live state), amend (add/edit pending or failed nodes), " +
++				"retry (re-run a failed/canceled node), cancel (stop a node or whole DAG), wait (yield until next milestone). " +
++				"Read-only nodes share the workspace; worktree nodes run in isolated git worktrees and auto-apply on clean completion.",
++			Parameters: map[string]any{
++				"type": "object",
++				"properties": map[string]any{
++					"action": map[string]any{
++						"type":        "string",
++						"enum":        []any{"start", "status", "amend", "retry", "cancel", "wait"},
++						"description": "Supervisor action to perform.",
++					},
++					"dag_id": map[string]any{
++						"type":        "string",
++						"description": "Target DAG ID (optional for status/amend/retry/cancel/wait; defaults to most recent DAG).",
++					},
++					"name": map[string]any{
++						"type":        "string",
++						"description": "Short human-readable name for the DAG (for start).",
++					},
++					"concurrency": map[string]any{
++						"type":        "integer",
++						"minimum":     1,
++						"maximum":     MaxConcurrency,
++						"description": "Maximum concurrently running nodes (default 4).",
++					},
++					"auto_apply": map[string]any{
++						"type":        "boolean",
++						"description": "Automatically apply worktree commits to the workspace on clean completion (default true).",
++					},
++					"nodes": map[string]any{
++						"type":        "array",
++						"description": "Nodes to create (start) or add/update (amend).",
++						"items": map[string]any{
++							"type": "object",
++							"properties": map[string]any{
++								"id":         map[string]any{"type": "string", "description": "Unique node ID."},
++								"title":      map[string]any{"type": "string", "description": "Short label shown in the TUI."},
++								"kind":       map[string]any{"type": "string", "enum": []any{"agent", "shell"}},
++								"isolation":  map[string]any{"type": "string", "enum": []any{"read_only", "worktree"}, "description": "read_only (default) or worktree (isolated git worktree)."},
++								"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
++								"prompt":     map[string]any{"type": "string", "description": "Task instructions for kind=agent."},
++								"command":    map[string]any{"type": "string", "description": "Shell command for kind=shell."},
++								"tools":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional tool allowlist for kind=agent."},
++								"notify":     map[string]any{"type": "boolean", "description": "Wake supervisor immediately when this node completes."},
++							},
++							"required": []any{"id", "kind"},
++						},
++					},
++					"node_id": map[string]any{
++						"type":        "string",
++						"description": "Target node ID (for retry or single-node cancel).",
++					},
++					"prompt": map[string]any{
++						"type":        "string",
++						"description": "Optional updated prompt when retrying an agent node.",
++					},
++					"command": map[string]any{
++						"type":        "string",
++						"description": "Optional updated command when retrying a shell node.",
++					},
++					"reason": map[string]any{
++						"type":        "string",
++						"description": "Optional reason when canceling.",
++					},
++					"timeout_seconds": map[string]any{
++						"type":        "integer",
++						"minimum":     1,
++						"description": "Optional timeout in seconds for action=wait.",
++					},
++				},
++				"required": []any{"action"},
++			},
++		},
++	}
++}
++
++// Translator translates DAG tool calls into inert RemoteJob operations.
++type Translator struct{}
++
++func NewTranslator() tool.Translator { return Translator{} }
++
++func (Translator) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStatus {
++	var args toolArguments
++	if err := json.Unmarshal([]byte(call.Arguments), &args, json.RejectUnknownMembers(true)); err != nil {
++		return tool.CallStatus{Error: fmt.Sprintf("decode DAG arguments: %v", err)}
++	}
++	if err := validateArguments(args); err != nil {
++		return tool.CallStatus{Error: err.Error()}
++	}
++	data, err := json.Marshal(args)
++	if err != nil {
++		return tool.CallStatus{Error: fmt.Sprintf("encode DAG plan: %v", err)}
++	}
++	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
++		Type:    RemoteJobPlanType,
++		Version: RemoteJobPlanVersion,
++		Data:    data,
++	})
++	if err != nil {
++		return tool.CallStatus{Error: fmt.Sprintf("build DAG operation: %v", err)}
++	}
++	return tool.CallStatus{WaitingFor: []operation.ID{ctx.Submit(spec)}}
++}
++
++func (Translator) TranslateResult(callID string, status tool.CallStatus, ops []operation.Operation) (tool.Result, error) {
++	if status.Error != "" {
++		return ToolResult{CallID: callID, Error: status.Error}, nil
++	}
++	if len(ops) == 0 {
++		return ToolResult{CallID: callID, Error: "DAG operation missing"}, nil
++	}
++	op := ops[0]
++	state, err := operation.DecodeRemoteJobState(op)
++	if err != nil {
++		return ToolResult{CallID: callID, Error: err.Error()}, nil
++	}
++	if op.Status == operation.StatusFailed || op.Status == operation.StatusCanceled || state.TerminalError != "" {
++		errMsg := state.TerminalError
++		if errMsg == "" {
++			errMsg = fmt.Sprintf("DAG operation %s", op.Status)
++		}
++		return ToolResult{CallID: callID, Output: state.TerminalResult, Error: errMsg}, nil
++	}
++	return ToolResult{CallID: callID, Output: state.TerminalResult}, nil
++}
++
++type ToolResult struct {
++	CallID string
++	Output string
++	Error  string
++}
++
++func (r ToolResult) ToLLMResult() llm.ToolResult {
++	text := r.Output
++	if r.Error != "" {
++		if text != "" {
++			text += "\n\nError: " + r.Error
++		} else {
++			text = "Error: " + r.Error
++		}
++	}
++	return llm.ToolResult{
++		CallID: r.CallID,
++		Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}},
++	}
++}
++
++func validateArguments(args toolArguments) error {
++	switch args.Action {
++	case "start":
++		if len(args.Nodes) == 0 {
++			return fmt.Errorf("start requires at least one node")
++		}
++		autoApply := true
++		if args.AutoApply != nil {
++			autoApply = *args.AutoApply
++		}
++		_, err := NewGraph("validate", args.Name, args.Nodes, args.Concurrency, autoApply, time.Time{})
++		return err
++	case "status", "cancel", "wait":
++		return nil
++	case "amend":
++		if len(args.Nodes) == 0 {
++			return fmt.Errorf("amend requires nodes")
++		}
++		for _, spec := range args.Nodes {
++			if _, err := normalizeSpec(spec); err != nil {
++				return err
++			}
++		}
++		return nil
++	case "retry":
++		if strings.TrimSpace(args.NodeID) == "" {
++			return fmt.Errorf("retry requires node_id")
++		}
++		return nil
++	default:
++		return fmt.Errorf("unsupported DAG action %q", args.Action)
++	}
++}
++
++// RemoteJobHandler connects operation.LocalOperationManager to a DAG Runtime.
++type RemoteJobHandler struct {
++	ctx     context.Context
++	runtime *Runtime
++	updates chan operation.Operation
++
++	mu      sync.Mutex
++	cancels map[operation.ID]context.CancelFunc
++	wg      sync.WaitGroup
++}
++
++var _ operation.RemoteJobHandler = (*RemoteJobHandler)(nil)
++
++func NewRemoteJobHandler(ctx context.Context, runtime *Runtime) *RemoteJobHandler {
++	return &RemoteJobHandler{
++		ctx:     ctx,
++		runtime: runtime,
++		updates: make(chan operation.Operation, 32),
++		cancels: make(map[operation.ID]context.CancelFunc),
++	}
++}
++
++func (h *RemoteJobHandler) RemoteJobPlanType() operation.RemoteJobPlanType { return RemoteJobPlanType }
++func (h *RemoteJobHandler) RemoteJobPlanVersion() operation.RemoteJobPlanVersion {
++	return RemoteJobPlanVersion
++}
++func (h *RemoteJobHandler) RemoteJobUpdates() <-chan operation.Operation { return h.updates }
++
++func (h *RemoteJobHandler) AddRemoteJob(op operation.Operation) error {
++	state, err := operation.DecodeRemoteJobState(op)
++	if err != nil {
++		return err
++	}
++	var args toolArguments
++	if err := json.Unmarshal(state.Plan.Data, &args); err != nil {
++		return err
++	}
++	opCtx, opCancel := context.WithCancel(h.ctx)
++	h.mu.Lock()
++	h.cancels[op.ID] = opCancel
++	h.mu.Unlock()
++
++	h.wg.Go(func() {
++		defer func() {
++			opCancel()
++			h.mu.Lock()
++			delete(h.cancels, op.ID)
++			h.mu.Unlock()
++		}()
++		snap, execErr := h.dispatch(opCtx, args)
++		nextState := state
++		status := operation.StatusCompleted
++		if execErr != nil {
++			if opCtx.Err() != nil {
++				status = operation.StatusCanceled
++			} else {
++				status = operation.StatusFailed
++			}
++			nextState.TerminalError = execErr.Error()
++		} else {
++			encoded, err := json.Marshal(snap)
++			if err != nil {
++				status = operation.StatusFailed
++				nextState.TerminalError = err.Error()
++			} else {
++				nextState.TerminalResult = string(encoded)
++			}
++		}
++		step, err := operation.UpdateRemoteJob(op, nextState, status)
++		if err != nil || step.Operation == nil {
++			return
++		}
++		select {
++		case h.updates <- *step.Operation:
++		case <-h.ctx.Done():
++		}
++	})
++	return nil
++}
++
++func (h *RemoteJobHandler) CancelRemoteJob(id operation.ID, _ string) error {
++	h.mu.Lock()
++	cancel := h.cancels[id]
++	h.mu.Unlock()
++	if cancel != nil {
++		cancel()
++	}
++	return nil
++}
++
++func (h *RemoteJobHandler) dispatch(ctx context.Context, args toolArguments) (Snapshot, error) {
++	switch args.Action {
++	case "start":
++		return h.runtime.Start(ctx, StartRequest{
++			Name:        args.Name,
++			Nodes:       args.Nodes,
++			Concurrency: args.Concurrency,
++			AutoApply:   args.AutoApply,
++		})
++	case "status":
++		return h.runtime.Status(args.DAGID)
++	case "amend":
++		return h.runtime.Amend(args.DAGID, args.Nodes)
++	case "retry":
++		return h.runtime.Retry(args.DAGID, args.NodeID, args.Prompt, args.Command)
++	case "cancel":
++		return h.runtime.Cancel(args.DAGID, args.NodeID, args.Reason)
++	case "wait":
++		var timeout time.Duration
++		if args.TimeoutSeconds > 0 {
++			timeout = time.Duration(args.TimeoutSeconds) * time.Second
++		}
++		return h.runtime.Wait(ctx, args.DAGID, timeout)
++	default:
++		return Snapshot{}, fmt.Errorf("unsupported DAG action %q", args.Action)
++	}
++}
++
++// WrapRegistry wraps an upstream tool.Registry to expose the DAG tool without
++// modifying any upstream harness/tool files.
++func WrapRegistry(base tool.Registry, translator tool.Translator) tool.Registry {
++	return &wrappedRegistry{base: base, translator: translator}
++}
++
++type wrappedRegistry struct {
++	base       tool.Registry
++	translator tool.Translator
++}
++
++func (w *wrappedRegistry) StaticDefinitions() []tool.Definition {
++	defs := w.base.StaticDefinitions()
++	return append(defs, ToolDefinition())
++}
++
++func (w *wrappedRegistry) Resolve(name string) (tool.Translator, bool) {
++	if name == ToolName {
++		return w.translator, true
++	}
++	return w.base.Resolve(name)
++}
++
++func (w *wrappedRegistry) RegisterSkill(skill tool.Skill) (tool.RegistrationID, error) {
++	return w.base.RegisterSkill(skill)
++}
++
++func (w *wrappedRegistry) UnregisterSkill(id tool.RegistrationID) {
++	w.base.UnregisterSkill(id)
++}
++
++func (w *wrappedRegistry) Skills() []tool.Skill {
++	return w.base.Skills()
++}
+diff --git a/cmd/internal/dag/tool_test.go b/cmd/internal/dag/tool_test.go
+new file mode 100644
+index 0000000..05a27f1
+--- /dev/null
++++ b/cmd/internal/dag/tool_test.go
+@@ -0,0 +1,107 @@
++package dag
++
++import (
++	"context"
++	"encoding/json/v2"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/unreallabsai/unreal-agent/harness/llm"
++	"github.com/unreallabsai/unreal-agent/harness/operation"
++	"github.com/unreallabsai/unreal-agent/harness/tool"
++)
++
++type fakeToolContext struct {
++	specs []operation.Spec
++}
++
++func (f *fakeToolContext) Submit(spec operation.Spec) operation.ID {
++	f.specs = append(f.specs, spec)
++	return operation.ID("op-1")
++}
++
++func TestTranslatorAndRemoteJobHandlerRoundTrip(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	rt := NewRuntime(ctx, RuntimeConfig{
++		Workspace: t.TempDir(),
++		StateDir:  t.TempDir(),
++		Shell:     "/bin/sh",
++	})
++	defer rt.Close()
++
++	handler := NewRemoteJobHandler(ctx, rt)
++	mgr := operation.NewLocalOperationManager(ctx, handler)
++	defer func() {
++		cancel()
++		for range mgr.Updates() {
++		}
++	}()
++
++	tr := NewTranslator()
++	tctx := &fakeToolContext{}
++	args, err := json.Marshal(map[string]any{
++		"action": "start",
++		"name":   "smoke",
++		"nodes": []map[string]any{
++			{"id": "hello", "kind": "shell", "command": "echo hi"},
++		},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	status := tr.Translate(tctx, llm.ToolCall{CallID: "c1", Name: ToolName, Arguments: string(args)})
++	if status.Error != "" || len(status.WaitingFor) != 1 {
++		t.Fatalf("unexpected translate status: %+v", status)
++	}
++	op := operation.Operation{
++		ID:              status.WaitingFor[0],
++		Type:            tctx.specs[0].Type,
++		Version:         tctx.specs[0].Version,
++		MaxOutputLength: tctx.specs[0].MaxOutputLength,
++		Status:          operation.StatusReady,
++		State:           tctx.specs[0].State,
++	}
++	if err := mgr.Add(op); err != nil {
++		t.Fatalf("mgr.Add: %v", err)
++	}
++
++	var completed operation.Operation
++	select {
++	case completed = <-mgr.Updates():
++	case <-time.After(5 * time.Second):
++		t.Fatal("timed out waiting for DAG start operation")
++	}
++	if completed.Status != operation.StatusCompleted {
++		t.Fatalf("op status = %s, want completed", completed.Status)
++	}
++	res, err := tr.TranslateResult("c1", status, []operation.Operation{completed})
++	if err != nil {
++		t.Fatalf("TranslateResult: %v", err)
++	}
++	llmRes := res.ToLLMResult()
++	if len(llmRes.Output) == 0 || !strings.Contains(llmRes.Output[0].Value, `"name":"smoke"`) {
++		t.Fatalf("unexpected LLM result: %+v", llmRes)
++	}
++
++	// Verify WrapRegistry exposes DAG without mutating base registry.
++	base := tool.NewRegistry(tool.StaticTranslators{}, tool.BashName)
++	wrapped := WrapRegistry(base, tr)
++	if _, ok := base.Resolve(ToolName); ok {
++		t.Fatal("base registry should not resolve DAG")
++	}
++	if _, ok := wrapped.Resolve(ToolName); !ok {
++		t.Fatal("wrapped registry should resolve DAG")
++	}
++	foundDef := false
++	for _, d := range wrapped.StaticDefinitions() {
++		if d.Tool.Name == ToolName {
++			foundDef = true
++		}
++	}
++	if !foundDef {
++		t.Fatal("wrapped registry missing DAG static definition")
++	}
++}
+diff --git a/cmd/internal/dag/worktree.go b/cmd/internal/dag/worktree.go
+new file mode 100644
+index 0000000..2438569
+--- /dev/null
++++ b/cmd/internal/dag/worktree.go
+@@ -0,0 +1,306 @@
++package dag
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"sync"
++)
++
++// ApplyConflictError is returned when auto-applying completed worktree commits
++// cannot be applied cleanly onto the main workspace.
++type ApplyConflictError struct {
++	Commits []string
++	Detail  string
++}
++
++func (e *ApplyConflictError) Error() string {
++	return fmt.Sprintf("auto-apply conflict for commit(s) %s: %s", strings.Join(e.Commits, ", "), e.Detail)
++}
++
++// WorktreeManager handles ephemeral git worktrees for isolated DAG nodes and
++// auto-applying clean results back to the main workspace. When the workspace is
++// not a git repository, it degrades gracefully to a workspace-level mutex.
++type WorktreeManager struct {
++	workspace    string
++	worktreeRoot string
++	isGit        bool
++	fallbackMu   sync.Mutex
++}
++
++func NewWorktreeManager(workspace, worktreeRoot string) *WorktreeManager {
++	isGit := isGitRepository(workspace)
++	return &WorktreeManager{
++		workspace:    workspace,
++		worktreeRoot: worktreeRoot,
++		isGit:        isGit,
++	}
++}
++
++func (m *WorktreeManager) IsGit() bool { return m.isGit }
++
++func (m *WorktreeManager) LockFallback()   { m.fallbackMu.Lock() }
++func (m *WorktreeManager) UnlockFallback() { m.fallbackMu.Unlock() }
++
++func isGitRepository(dir string) bool {
++	cmd := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree")
++	out, err := cmd.Output()
++	return err == nil && strings.TrimSpace(string(out)) == "true"
++}
++
++// CaptureBase snapshots the current workspace state (HEAD plus any uncommitted
++// tracked or untracked changes) into a commit SHA without modifying the user's
++// real index, HEAD, or working tree. Returns "" when not in a git repo.
++func (m *WorktreeManager) CaptureBase(ctx context.Context) (string, error) {
++	if !m.isGit {
++		return "", nil
++	}
++	head, err := runGit(ctx, m.workspace, nil, "rev-parse", "HEAD")
++	if err != nil {
++		return "", fmt.Errorf("resolve HEAD: %w", err)
++	}
++	head = strings.TrimSpace(head)
++
++	status, err := runGit(ctx, m.workspace, nil, "status", "--porcelain")
++	if err != nil {
++		return "", fmt.Errorf("check git status: %w", err)
++	}
++	if strings.TrimSpace(status) == "" {
++		return head, nil
++	}
++
++	// Build a temporary index so we snapshot WIP without touching .git/index.
++	tmpIndexDir, err := os.MkdirTemp("", "unreal-dag-idx-*")
++	if err != nil {
++		return "", err
++	}
++	defer func() { _ = os.RemoveAll(tmpIndexDir) }()
++	tmpIndex := filepath.Join(tmpIndexDir, "index")
++	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
++
++	if _, err := runGit(ctx, m.workspace, env, "read-tree", head); err != nil {
++		return "", fmt.Errorf("read-tree HEAD: %w", err)
++	}
++	if _, err := runGit(ctx, m.workspace, env, "add", "-A"); err != nil {
++		return "", fmt.Errorf("stage WIP snapshot: %w", err)
++	}
++	tree, err := runGit(ctx, m.workspace, env, "write-tree")
++	if err != nil {
++		return "", fmt.Errorf("write-tree WIP snapshot: %w", err)
++	}
++	commitEnv := append(env,
++		"GIT_AUTHOR_NAME=unreal-agent-dag",
++		"GIT_AUTHOR_EMAIL=dag@unreal-agent.local",
++		"GIT_COMMITTER_NAME=unreal-agent-dag",
++		"GIT_COMMITTER_EMAIL=dag@unreal-agent.local",
++	)
++	commit, err := runGit(ctx, m.workspace, commitEnv, "commit-tree", strings.TrimSpace(tree), "-p", head, "-m", "dag base WIP snapshot")
++	if err != nil {
++		return "", fmt.Errorf("commit-tree WIP snapshot: %w", err)
++	}
++	return strings.TrimSpace(commit), nil
++}
++
++// CreateWorktree creates an isolated detached worktree for a node.
++// If multiple parentCommits are given (fan-in), it merges them on top of the
++// first parent commit; if a merge conflict occurs, mergedConflict is true and
++// conflict markers are left in the worktree for an agent node to resolve.
++func (m *WorktreeManager) CreateWorktree(ctx context.Context, dagID, nodeID, baseCommit string, parentCommits []string) (wtPath string, mergedConflict bool, err error) {
++	if !m.isGit {
++		return m.workspace, false, nil
++	}
++	startCommit := baseCommit
++	if len(parentCommits) > 0 {
++		startCommit = parentCommits[0]
++	}
++	if startCommit == "" {
++		return "", false, errors.New("missing base commit for worktree")
++	}
++	wtPath = filepath.Join(m.worktreeRoot, sanitizePathPart(dagID), sanitizePathPart(nodeID))
++	if err := os.MkdirAll(filepath.Dir(wtPath), 0o700); err != nil {
++		return "", false, err
++	}
++	// Clean up any stale directory from a previous attempt of the same node.
++	_ = m.RemoveWorktree(ctx, wtPath)
++
++	if _, err := runGit(ctx, m.workspace, nil, "worktree", "add", "--detach", wtPath, startCommit); err != nil {
++		return "", false, fmt.Errorf("git worktree add: %w", err)
++	}
++	if len(parentCommits) > 1 {
++		commitEnv := append(os.Environ(),
++			"GIT_AUTHOR_NAME=unreal-agent-dag",
++			"GIT_AUTHOR_EMAIL=dag@unreal-agent.local",
++			"GIT_COMMITTER_NAME=unreal-agent-dag",
++			"GIT_COMMITTER_EMAIL=dag@unreal-agent.local",
++		)
++		for _, other := range parentCommits[1:] {
++			if _, mergeErr := runGit(ctx, wtPath, commitEnv, "merge", "--no-edit", other); mergeErr != nil {
++				mergedConflict = true
++				break
++			}
++		}
++	}
++	return wtPath, mergedConflict, nil
++}
++
++// CommitWorktree captures any changes made inside wtPath as a commit and
++// returns its commit SHA, diff --stat, and bounded diff relative to baseCommit.
++func (m *WorktreeManager) CommitWorktree(ctx context.Context, wtPath, baseCommit, message string) (commitSHA, diffStat, diff string, err error) {
++	if !m.isGit || wtPath == "" || wtPath == m.workspace {
++		return "", "", "", nil
++	}
++	status, err := runGit(ctx, wtPath, nil, "status", "--porcelain")
++	if err != nil {
++		return "", "", "", fmt.Errorf("worktree status: %w", err)
++	}
++	head, err := runGit(ctx, wtPath, nil, "rev-parse", "HEAD")
++	if err != nil {
++		return "", "", "", fmt.Errorf("worktree HEAD: %w", err)
++	}
++	head = strings.TrimSpace(head)
++
++	if strings.TrimSpace(status) != "" {
++		commitEnv := append(os.Environ(),
++			"GIT_AUTHOR_NAME=unreal-agent-dag",
++			"GIT_AUTHOR_EMAIL=dag@unreal-agent.local",
++			"GIT_COMMITTER_NAME=unreal-agent-dag",
++			"GIT_COMMITTER_EMAIL=dag@unreal-agent.local",
++		)
++		if _, err := runGit(ctx, wtPath, nil, "add", "-A"); err != nil {
++			return "", "", "", fmt.Errorf("worktree add: %w", err)
++		}
++		if _, err := runGit(ctx, wtPath, commitEnv, "commit", "--no-verify", "-m", message); err != nil {
++			return "", "", "", fmt.Errorf("worktree commit: %w", err)
++		}
++		newHead, err := runGit(ctx, wtPath, nil, "rev-parse", "HEAD")
++		if err != nil {
++			return "", "", "", err
++		}
++		head = strings.TrimSpace(newHead)
++	}
++
++	if head == baseCommit {
++		return "", "", "", nil
++	}
++	stat, _ := runGit(ctx, wtPath, nil, "diff", "--stat", baseCommit+".."+head)
++	rawDiff, _ := runGit(ctx, wtPath, nil, "diff", baseCommit+".."+head)
++	return head, strings.TrimSpace(stat), BoundText(rawDiff, MaxDiffBytes), nil
++}
++
++// AutoApply applies one or more terminal worktree commits back onto the main
++// workspace relative to baseCommit. It verifies applicability before mutating
++// the main workspace so a conflict never leaves partial edits behind.
++func (m *WorktreeManager) AutoApply(ctx context.Context, baseCommit string, terminalCommits []string) error {
++	if !m.isGit || baseCommit == "" || len(terminalCommits) == 0 {
++		return nil
++	}
++	targetCommit := terminalCommits[0]
++	if len(terminalCommits) > 1 {
++		// Merge multiple disjoint terminal commits in a temporary worktree first.
++		mergeDir := filepath.Join(m.worktreeRoot, "auto-apply-merge")
++		_ = m.RemoveWorktree(ctx, mergeDir)
++		if err := os.MkdirAll(filepath.Dir(mergeDir), 0o700); err != nil {
++			return err
++		}
++		if _, err := runGit(ctx, m.workspace, nil, "worktree", "add", "--detach", mergeDir, targetCommit); err != nil {
++			return fmt.Errorf("create merge worktree: %w", err)
++		}
++		defer func() { _ = m.RemoveWorktree(context.Background(), mergeDir) }()
++		commitEnv := append(os.Environ(),
++			"GIT_AUTHOR_NAME=unreal-agent-dag",
++			"GIT_AUTHOR_EMAIL=dag@unreal-agent.local",
++			"GIT_COMMITTER_NAME=unreal-agent-dag",
++			"GIT_COMMITTER_EMAIL=dag@unreal-agent.local",
++		)
++		for _, other := range terminalCommits[1:] {
++			if _, err := runGit(ctx, mergeDir, commitEnv, "merge", "--no-edit", other); err != nil {
++				return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("parallel branches conflict: %v", err)}
++			}
++		}
++		mergedHead, err := runGit(ctx, mergeDir, nil, "rev-parse", "HEAD")
++		if err != nil {
++			return err
++		}
++		targetCommit = strings.TrimSpace(mergedHead)
++	}
++
++	patch, err := runGit(ctx, m.workspace, nil, "diff", "--binary", baseCommit+".."+targetCommit)
++	if err != nil {
++		return fmt.Errorf("generate apply patch: %w", err)
++	}
++	if strings.TrimSpace(patch) == "" {
++		return nil
++	}
++	if err := runGitStdin(ctx, m.workspace, patch, "apply", "--check"); err != nil {
++		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("patch does not apply cleanly to workspace: %v", err)}
++	}
++	if err := runGitStdin(ctx, m.workspace, patch, "apply"); err != nil {
++		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("git apply failed: %v", err)}
++	}
++	return nil
++}
++
++func (m *WorktreeManager) RemoveWorktree(ctx context.Context, wtPath string) error {
++	if !m.isGit || wtPath == "" || wtPath == m.workspace {
++		return nil
++	}
++	_, _ = runGit(ctx, m.workspace, nil, "worktree", "remove", "--force", wtPath)
++	_ = os.RemoveAll(wtPath)
++	_, _ = runGit(ctx, m.workspace, nil, "worktree", "prune")
++	return nil
++}
++
++func sanitizePathPart(s string) string {
++	var b strings.Builder
++	for _, r := range s {
++		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
++			b.WriteRune(r)
++		} else {
++			b.WriteByte('_')
++		}
++	}
++	if b.Len() == 0 {
++		return "node"
++	}
++	return b.String()
++}
++
++func runGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
++	cmd := exec.CommandContext(ctx, "git", args...)
++	cmd.Dir = dir
++	if env != nil {
++		cmd.Env = env
++	}
++	var stdout, stderr bytes.Buffer
++	cmd.Stdout = &stdout
++	cmd.Stderr = &stderr
++	if err := cmd.Run(); err != nil {
++		msg := strings.TrimSpace(stderr.String())
++		if msg == "" {
++			msg = err.Error()
++		}
++		return stdout.String(), fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
++	}
++	return stdout.String(), nil
++}
++
++func runGitStdin(ctx context.Context, dir, stdin string, args ...string) error {
++	cmd := exec.CommandContext(ctx, "git", args...)
++	cmd.Dir = dir
++	cmd.Stdin = strings.NewReader(stdin)
++	var stderr bytes.Buffer
++	cmd.Stderr = &stderr
++	if err := cmd.Run(); err != nil {
++		msg := strings.TrimSpace(stderr.String())
++		if msg == "" {
++			msg = err.Error()
++		}
++		return fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
++	}
++	return nil
++}
+diff --git a/cmd/internal/dag/worktree_test.go b/cmd/internal/dag/worktree_test.go
+new file mode 100644
+index 0000000..96f2b50
+--- /dev/null
++++ b/cmd/internal/dag/worktree_test.go
+@@ -0,0 +1,135 @@
++package dag
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func initTestRepo(t *testing.T) string {
++	t.Helper()
++	dir := t.TempDir()
++	ctx := context.Background()
++	env := append(os.Environ(),
++		"GIT_AUTHOR_NAME=tester",
++		"GIT_AUTHOR_EMAIL=tester@example.com",
++		"GIT_COMMITTER_NAME=tester",
++		"GIT_COMMITTER_EMAIL=tester@example.com",
++	)
++	if _, err := runGit(ctx, dir, env, "init", "-b", "main"); err != nil {
++		t.Fatalf("git init: %v", err)
++	}
++	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("hello\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := runGit(ctx, dir, env, "add", "-A"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := runGit(ctx, dir, env, "commit", "-m", "initial"); err != nil {
++		t.Fatal(err)
++	}
++	return dir
++}
++
++func TestWorktreeCapturesWIPAndAutoAppliesParallelBranches(t *testing.T) {
++	ctx := context.Background()
++	repo := initTestRepo(t)
++	// Add uncommitted WIP change to base.txt before DAG starts.
++	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("hello wip\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++
++	mgr := NewWorktreeManager(repo, filepath.Join(t.TempDir(), "wt"))
++	base, err := mgr.CaptureBase(ctx)
++	if err != nil {
++		t.Fatalf("CaptureBase: %v", err)
++	}
++
++	// Parallel branch A creates a.txt and sees WIP in base.txt.
++	wtA, conflict, err := mgr.CreateWorktree(ctx, "dag-1", "a", base, nil)
++	if err != nil || conflict {
++		t.Fatalf("CreateWorktree a: err=%v conflict=%v", err, conflict)
++	}
++	gotBase, err := os.ReadFile(filepath.Join(wtA, "base.txt"))
++	if err != nil || string(gotBase) != "hello wip\n" {
++		t.Fatalf("worktree a did not see WIP snapshot: got %q, err=%v", string(gotBase), err)
++	}
++	if err := os.WriteFile(filepath.Join(wtA, "a.txt"), []byte("from a\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	shaA, statA, _, err := mgr.CommitWorktree(ctx, wtA, base, "node a")
++	if err != nil || shaA == "" || !strings.Contains(statA, "a.txt") {
++		t.Fatalf("CommitWorktree a: sha=%q stat=%q err=%v", shaA, statA, err)
++	}
++
++	// Parallel branch B creates b.txt.
++	wtB, conflict, err := mgr.CreateWorktree(ctx, "dag-1", "b", base, nil)
++	if err != nil || conflict {
++		t.Fatalf("CreateWorktree b: err=%v conflict=%v", err, conflict)
++	}
++	if err := os.WriteFile(filepath.Join(wtB, "b.txt"), []byte("from b\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	shaB, _, _, err := mgr.CommitWorktree(ctx, wtB, base, "node b")
++	if err != nil || shaB == "" {
++		t.Fatalf("CommitWorktree b: sha=%q err=%v", shaB, err)
++	}
++
++	// AutoApply merges both disjoint terminal commits onto the main workspace.
++	if err := mgr.AutoApply(ctx, base, []string{shaA, shaB}); err != nil {
++		t.Fatalf("AutoApply: %v", err)
++	}
++	if data, err := os.ReadFile(filepath.Join(repo, "a.txt")); err != nil || string(data) != "from a\n" {
++		t.Fatalf("a.txt not applied: %q, %v", string(data), err)
++	}
++	if data, err := os.ReadFile(filepath.Join(repo, "b.txt")); err != nil || string(data) != "from b\n" {
++		t.Fatalf("b.txt not applied: %q, %v", string(data), err)
++	}
++	// User's WIP in base.txt is still intact.
++	if data, err := os.ReadFile(filepath.Join(repo, "base.txt")); err != nil || string(data) != "hello wip\n" {
++		t.Fatalf("base.txt WIP lost: %q, %v", string(data), err)
++	}
++
++	_ = mgr.RemoveWorktree(ctx, wtA)
++	_ = mgr.RemoveWorktree(ctx, wtB)
++}
++
++func TestWorktreeAutoApplyDetectsConflictSafely(t *testing.T) {
++	ctx := context.Background()
++	repo := initTestRepo(t)
++	mgr := NewWorktreeManager(repo, filepath.Join(t.TempDir(), "wt"))
++	base, err := mgr.CaptureBase(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	wt, _, err := mgr.CreateWorktree(ctx, "dag-1", "a", base, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = mgr.RemoveWorktree(ctx, wt) }()
++	if err := os.WriteFile(filepath.Join(wt, "base.txt"), []byte("agent change\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	sha, _, _, err := mgr.CommitWorktree(ctx, wt, base, "agent change")
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	// Simulate user editing base.txt concurrently in main workspace.
++	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("user concurrent edit\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	err = mgr.AutoApply(ctx, base, []string{sha})
++	var conflictErr *ApplyConflictError
++	if !errors.As(err, &conflictErr) {
++		t.Fatalf("expected ApplyConflictError, got %v", err)
++	}
++	// Main workspace must not be clobbered.
++	data, _ := os.ReadFile(filepath.Join(repo, "base.txt"))
++	if string(data) != "user concurrent edit\n" {
++		t.Fatalf("workspace was modified on conflict: %q", string(data))
++	}
++}

@@ -1,35 +1,39 @@
-From 2ac83314c4181476fba73e4e97008703316ad7e1 Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
- <21346846+0x7067@users.noreply.github.com>
+From a94aa16c7344cb798c75cd5ace09d482f22ff2dc Mon Sep 17 00:00:00 2001
+From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
-Subject: [PATCH] tui: add /review integration and presentation improvements
+Subject: [PATCH] tui: add /review and /dag integration and presentation
+ improvements
 
-Declared soft-fork: modifies ten upstream TUI files (command picker, review command, tool details, scroll coalescing, terminal-text sanitizers). Conflicts here are expected on upstream sync; git rerere is recommended.
+Declared soft-fork: modifies upstream TUI files (command picker, review command, live DAG panel/controls, tool details, scroll coalescing, terminal-text sanitizers). Conflicts here are expected on upstream sync; git rerere is recommended.
 ---
- cmd/unreal-agent-tui/bench_test.go            |  45 +++
- cmd/unreal-agent-tui/commands.go              | 101 +++++++
- cmd/unreal-agent-tui/commands_test.go         | 141 +++++++++
- cmd/unreal-agent-tui/conversation_test.go     |  63 ++++
- cmd/unreal-agent-tui/files.go                 |  84 +++---
- .../internal/terminaltext/text.go             |  89 +++++-
- .../internal/terminaltext/text_test.go        |  70 +++++
+ cmd/unreal-agent-tui/bench_test.go            |  45 ++
+ cmd/unreal-agent-tui/commands.go              | 102 ++++
+ cmd/unreal-agent-tui/commands_test.go         | 139 ++++++
+ cmd/unreal-agent-tui/conversation_test.go     |  63 +++
+ cmd/unreal-agent-tui/dag.go                   | 458 ++++++++++++++++++
+ cmd/unreal-agent-tui/dag_test.go              |  87 ++++
+ cmd/unreal-agent-tui/files.go                 |  84 ++--
+ .../internal/terminaltext/text.go             |  89 +++-
+ .../internal/terminaltext/text_test.go        |  70 +++
  cmd/unreal-agent-tui/main.go                  |   5 +
- cmd/unreal-agent-tui/results.go               |  71 +++++
- cmd/unreal-agent-tui/review.go                | 126 ++++++++
- cmd/unreal-agent-tui/review_test.go           | 280 ++++++++++++++++++
- cmd/unreal-agent-tui/run.go                   |   5 +
+ cmd/unreal-agent-tui/results.go               |  71 +++
+ cmd/unreal-agent-tui/review.go                | 126 +++++
+ cmd/unreal-agent-tui/review_test.go           | 280 +++++++++++
+ cmd/unreal-agent-tui/run.go                   |  49 +-
  cmd/unreal-agent-tui/scroll.go                |  28 +-
- cmd/unreal-agent-tui/scroll_test.go           |  80 +++++
+ cmd/unreal-agent-tui/scroll_test.go           |  80 +++
  cmd/unreal-agent-tui/selection.go             |   2 +-
- cmd/unreal-agent-tui/shell_output_test.go     | 197 ++++++++++++
- cmd/unreal-agent-tui/tools.go                 |  71 ++++-
- cmd/unreal-agent-tui/tools_test.go            | 154 ++++++++++
- cmd/unreal-agent-tui/ui.go                    | 183 ++++++++----
- 19 files changed, 1683 insertions(+), 112 deletions(-)
+ cmd/unreal-agent-tui/shell_output_test.go     | 197 ++++++++
+ cmd/unreal-agent-tui/tools.go                 |  83 +++-
+ cmd/unreal-agent-tui/tools_test.go            | 154 ++++++
+ cmd/unreal-agent-tui/ui.go                    | 229 ++++++---
+ 21 files changed, 2318 insertions(+), 123 deletions(-)
  create mode 100644 cmd/unreal-agent-tui/bench_test.go
  create mode 100644 cmd/unreal-agent-tui/commands.go
  create mode 100644 cmd/unreal-agent-tui/commands_test.go
  create mode 100644 cmd/unreal-agent-tui/conversation_test.go
+ create mode 100644 cmd/unreal-agent-tui/dag.go
+ create mode 100644 cmd/unreal-agent-tui/dag_test.go
  create mode 100644 cmd/unreal-agent-tui/review.go
  create mode 100644 cmd/unreal-agent-tui/review_test.go
  create mode 100644 cmd/unreal-agent-tui/scroll_test.go
@@ -89,10 +93,10 @@ index 0000000..59f0ddb
 +}
 diff --git a/cmd/unreal-agent-tui/commands.go b/cmd/unreal-agent-tui/commands.go
 new file mode 100644
-index 0000000..a683a40
+index 0000000..23b7e0f
 --- /dev/null
 +++ b/cmd/unreal-agent-tui/commands.go
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,102 @@
 +package main
 +
 +import (
@@ -112,6 +116,7 @@ index 0000000..a683a40
 +// slashCommands lists only standalone commands; other slash-prefixed text is
 +// ordinary prompt input, as it is upstream.
 +var slashCommands = []slashCommand{
++	{"/dag", "[pause | resume | cancel [node] | retry <node>]", "Open or control the live task DAG panel"},
 +	{"/review", "[cancel | review run flags]", "Review uncommitted changes in the background"},
 +}
 +
@@ -196,10 +201,10 @@ index 0000000..a683a40
 +}
 diff --git a/cmd/unreal-agent-tui/commands_test.go b/cmd/unreal-agent-tui/commands_test.go
 new file mode 100644
-index 0000000..c103747
+index 0000000..0fc7253
 --- /dev/null
 +++ b/cmd/unreal-agent-tui/commands_test.go
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,139 @@
 +package main
 +
 +import (
@@ -224,24 +229,22 @@ index 0000000..c103747
 +	return w.err
 +}
 +
-+func TestCommandPickerOnlyReview(t *testing.T) {
++func TestCommandPickerListsStandaloneCommands(t *testing.T) {
 +	for _, palette := range []string{"turbo-vision", "lite"} {
 +		t.Run(palette, func(t *testing.T) {
 +			m := toolsModel(t, palette, 120, 40, 0)
 +			m.composer.SetValue("/")
 +			m.syncFilePicker()
 +			m.resize()
-+			if !m.commands.open || len(m.commands.matches) != 1 || m.commands.matches[0].name != "/review" {
++			if !m.commands.open || len(m.commands.matches) != 2 || m.commands.matches[0].name != "/dag" || m.commands.matches[1].name != "/review" {
 +				t.Fatalf("commands: %+v", m.commands)
 +			}
 +			view := ansi.Strip(m.View().Content)
-+			if !strings.Contains(view, "Commands") || !strings.Contains(view, "/review") || strings.Contains(view, "/compact") {
++			if !strings.Contains(view, "Commands") || !strings.Contains(view, "/dag") || !strings.Contains(view, "/review") || strings.Contains(view, "/compact") {
 +				t.Fatalf("picker view: %s", view)
 +			}
-+			for _, code := range []rune{tea.KeyUp, tea.KeyDown} {
-+				if !m.commandPickerKey(fileKey(code)) || m.commands.selected != 0 {
-+					t.Fatal("single command selection changed")
-+				}
++			if !m.commandPickerKey(fileKey(tea.KeyDown)) || m.commands.selected != 1 {
++				t.Fatal("Down did not move to /review")
 +			}
 +			if !m.commandPickerKey(fileKey(tea.KeyTab)) || m.composer.Value() != "/review " || m.commands.open {
 +				t.Fatal("Tab did not complete")
@@ -408,6 +411,563 @@ index 0000000..cc44b1c
 +	}
 +	if got, want := m.conversation.GetContent(), fresh(m.conversation.Width(), true); got != want {
 +		t.Fatalf("after resize:\n%s\nwant:\n%s", got, want)
++	}
++}
+diff --git a/cmd/unreal-agent-tui/dag.go b/cmd/unreal-agent-tui/dag.go
+new file mode 100644
+index 0000000..f92cce4
+--- /dev/null
++++ b/cmd/unreal-agent-tui/dag.go
+@@ -0,0 +1,458 @@
++package main
++
++import (
++	"fmt"
++	"strings"
++	"time"
++
++	"charm.land/bubbles/v2/key"
++	tea "charm.land/bubbletea/v2"
++	"charm.land/lipgloss/v2"
++	"github.com/charmbracelet/x/ansi"
++	"github.com/unreallabsai/unreal-agent/cmd/internal/dag"
++	"github.com/unreallabsai/unreal-agent/cmd/unreal-agent-tui/internal/terminaltext"
++)
++
++var dagToggleKey = key.NewBinding(key.WithKeys("ctrl+g"), key.WithHelp("Ctrl+G", "DAG"))
++
++type dagSnapshotMsg struct {
++	snap dag.Snapshot
++}
++
++type dagActionResult struct {
++	snap  dag.Snapshot
++	err   error
++	label string
++}
++
++type dagUI struct {
++	runtime     *dag.Runtime
++	active      *dag.Snapshot
++	open        bool
++	inspectOpen bool
++	showDiff    bool
++	selected    int
++}
++
++func (d *dagUI) orderedNodes() []dag.NodeState {
++	if d.active == nil {
++		return nil
++	}
++	byID := make(map[string]dag.NodeState, len(d.active.Nodes))
++	for _, n := range d.active.Nodes {
++		byID[n.Spec.ID] = n
++	}
++	out := make([]dag.NodeState, 0, len(d.active.Nodes))
++	for _, layer := range d.active.Layers {
++		for _, id := range layer {
++			if n, ok := byID[id]; ok {
++				out = append(out, n)
++			}
++		}
++	}
++	return out
++}
++
++func (d *dagUI) selectedNode() (dag.NodeState, bool) {
++	nodes := d.orderedNodes()
++	if len(nodes) == 0 {
++		return dag.NodeState{}, false
++	}
++	if d.selected < 0 {
++		d.selected = 0
++	}
++	if d.selected >= len(nodes) {
++		d.selected = len(nodes) - 1
++	}
++	return nodes[d.selected], true
++}
++
++func (m *model) applyDAGSnapshot(snap dag.Snapshot) {
++	cp := snap
++	m.dag.active = &cp
++	nodes := m.dag.orderedNodes()
++	if len(nodes) == 0 {
++		m.dag.selected = 0
++	} else if m.dag.selected >= len(nodes) {
++		m.dag.selected = len(nodes) - 1
++	}
++	if m.dag.open && m.dag.inspectOpen {
++		m.refreshDAGDetails()
++	}
++}
++
++func (m *model) handleDAGCommand(rest string) tea.Cmd {
++	m.composer.Reset()
++	fields := strings.Fields(rest)
++	if len(fields) == 0 {
++		m.dag.open = !m.dag.open
++		m.dag.inspectOpen = false
++		if m.dag.open {
++			m.toolsFocused = false
++			m.detailsOpen = false
++			m.composer.Blur()
++		} else {
++			return m.composer.Focus()
++		}
++		m.resize()
++		return nil
++	}
++	if m.dag.runtime == nil {
++		m.append("DAG", "DAG runtime is not configured.")
++		return nil
++	}
++	dagID := ""
++	if m.dag.active != nil {
++		dagID = m.dag.active.ID
++	}
++	switch fields[0] {
++	case "pause":
++		return m.runDAGAction("pause", func() (dag.Snapshot, error) {
++			return m.dag.runtime.SetPaused(dagID, true)
++		})
++	case "resume":
++		return m.runDAGAction("resume", func() (dag.Snapshot, error) {
++			return m.dag.runtime.SetPaused(dagID, false)
++		})
++	case "cancel":
++		nodeID := ""
++		if len(fields) > 1 {
++			nodeID = fields[1]
++		}
++		return m.runDAGAction("cancel", func() (dag.Snapshot, error) {
++			return m.dag.runtime.Cancel(dagID, nodeID, "canceled from TUI")
++		})
++	case "retry":
++		if len(fields) < 2 {
++			m.append("DAG", "Usage: /dag retry <node_id>")
++			return nil
++		}
++		nodeID := fields[1]
++		return m.runDAGAction("retry", func() (dag.Snapshot, error) {
++			return m.dag.runtime.Retry(dagID, nodeID, "", "")
++		})
++	default:
++		m.append("DAG", "Usage: /dag [pause | resume | cancel [node_id] | retry <node_id>]")
++		return nil
++	}
++}
++
++func (m *model) runDAGAction(label string, fn func() (dag.Snapshot, error)) tea.Cmd {
++	return func() tea.Msg {
++		snap, err := fn()
++		return dagActionResult{snap: snap, err: err, label: label}
++	}
++}
++
++func (m *model) dagKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
++	if key.Matches(msg, dagToggleKey) {
++		m.selection = textSelection{}
++		m.dag.open = !m.dag.open
++		m.dag.inspectOpen = false
++		if m.dag.open {
++			m.toolsFocused = false
++			m.detailsOpen = false
++			m.composer.Blur()
++			m.resize()
++			return true, nil
++		}
++		cmd := m.composer.Focus()
++		m.resize()
++		return true, cmd
++	}
++	if !m.dag.open || key.Matches(msg, quitKey) {
++		return false, nil
++	}
++	if m.dag.inspectOpen {
++		switch {
++		case key.Matches(msg, backKey):
++			m.dag.inspectOpen = false
++			m.resize()
++			return true, nil
++		case key.Matches(msg, focusKey):
++			m.dag.inspectOpen = false
++			m.dag.open = false
++			cmd := m.composer.Focus()
++			m.resize()
++			return true, cmd
++		case msg.String() == "d":
++			m.dag.showDiff = !m.dag.showDiff
++			m.refreshDAGDetails()
++			return true, nil
++		default:
++			var cmd tea.Cmd
++			m.details, cmd = m.details.Update(msg)
++			return true, cmd
++		}
++	}
++	nodes := m.dag.orderedNodes()
++	switch msg.String() {
++	case "esc", "tab":
++		m.dag.open = false
++		cmd := m.composer.Focus()
++		m.resize()
++		return true, cmd
++	case "up", "k":
++		if len(nodes) > 0 {
++			m.dag.selected = max(0, m.dag.selected-1)
++		}
++		return true, nil
++	case "down", "j":
++		if len(nodes) > 0 {
++			m.dag.selected = min(len(nodes)-1, m.dag.selected+1)
++		}
++		return true, nil
++	case "enter":
++		if len(nodes) > 0 {
++			m.dag.inspectOpen = true
++			m.dag.showDiff = false
++			m.refreshDAGDetails()
++			m.details.GotoTop()
++			m.resize()
++		}
++		return true, nil
++	case "d":
++		if len(nodes) > 0 {
++			m.dag.inspectOpen = true
++			m.dag.showDiff = true
++			m.refreshDAGDetails()
++			m.details.GotoTop()
++			m.resize()
++		}
++		return true, nil
++	case "c":
++		if node, ok := m.dag.selectedNode(); ok && m.dag.runtime != nil && m.dag.active != nil {
++			dagID := m.dag.active.ID
++			return true, m.runDAGAction("cancel "+node.Spec.ID, func() (dag.Snapshot, error) {
++				return m.dag.runtime.Cancel(dagID, node.Spec.ID, "canceled from TUI")
++			})
++		}
++		return true, nil
++	case "r":
++		if node, ok := m.dag.selectedNode(); ok && m.dag.runtime != nil && m.dag.active != nil {
++			dagID := m.dag.active.ID
++			return true, m.runDAGAction("retry "+node.Spec.ID, func() (dag.Snapshot, error) {
++				return m.dag.runtime.Retry(dagID, node.Spec.ID, "", "")
++			})
++		}
++		return true, nil
++	case "p":
++		if m.dag.runtime != nil && m.dag.active != nil {
++			dagID := m.dag.active.ID
++			nextPaused := !m.dag.active.Paused
++			label := "pause"
++			if !nextPaused {
++				label = "resume"
++			}
++			return true, m.runDAGAction(label, func() (dag.Snapshot, error) {
++				return m.dag.runtime.SetPaused(dagID, nextPaused)
++			})
++		}
++		return true, nil
++	}
++	return true, nil
++}
++
++func (m model) dagStatusBadge() string {
++	if m.dag.active == nil {
++		return ""
++	}
++	snap := m.dag.active
++	done, running, failed := 0, 0, 0
++	for _, n := range snap.Nodes {
++		switch n.Status {
++		case dag.StatusCompleted:
++			done++
++		case dag.StatusRunning:
++			running++
++		case dag.StatusFailed:
++			failed++
++		}
++	}
++	total := len(snap.Nodes)
++	switch {
++	case snap.ApplyError != "":
++		return textStyle(m.theme.StatusError).Render(fmt.Sprintf("DAG %d/%d apply conflict", done, total))
++	case snap.Paused:
++		return textStyle(m.theme.Warning).Render(fmt.Sprintf("DAG %d/%d paused", done, total))
++	case snap.Status == dag.DAGRunning:
++		return textStyle(m.theme.StatusAccent).Render(fmt.Sprintf("DAG %d/%d (%d running)", done, total, running))
++	case snap.Status == dag.DAGFailed:
++		return textStyle(m.theme.StatusError).Render(fmt.Sprintf("DAG %d/%d (%d failed)", done, total, failed))
++	case snap.Status == dag.DAGCanceled:
++		return textStyle(m.theme.Muted).Render(fmt.Sprintf("DAG %d/%d canceled", done, total))
++	case snap.Applied:
++		return textStyle(m.theme.Success).Render(fmt.Sprintf("DAG %d/%d applied ✓", done, total))
++	default:
++		return textStyle(m.theme.Success).Render(fmt.Sprintf("DAG %d/%d done ✓", done, total))
++	}
++}
++
++func (m model) dagPane(width, height int) string {
++	innerWidth := max(1, width-4)
++	if m.dag.active == nil {
++		body := textStyle(m.theme.Muted).Render("No task DAG has been started yet.\n\nAsk the agent to decompose a task into a DAG, or press Esc / Ctrl+G to return.")
++		return m.renderDAGFrame("Task DAG", "Ctrl+G close", body, width, height)
++	}
++	snap := m.dag.active
++	byID := make(map[string]dag.NodeState, len(snap.Nodes))
++	for _, n := range snap.Nodes {
++		byID[n.Spec.ID] = n
++	}
++
++	var rows []string
++	header := fmt.Sprintf("%s (%s) · %s · concurrency %d", snap.Name, snap.ID, snap.Status, snap.Concurrency)
++	if snap.Paused {
++		header += " · PAUSED"
++	}
++	if snap.Applied {
++		header += " · auto-applied ✓"
++	}
++	rows = append(rows, textStyle(m.theme.Accent).Bold(true).Render(ansi.Truncate(header, innerWidth, "…")))
++	if snap.ApplyError != "" {
++		rows = append(rows, textStyle(m.theme.Error).Render(ansi.Truncate("Auto-apply conflict: "+snap.ApplyError, innerWidth, "…")))
++	}
++	rows = append(rows, "")
++
++	flatIdx := 0
++	for layerIdx, layer := range snap.Layers {
++		rows = append(rows, textStyle(m.theme.Hint).Render(fmt.Sprintf("Layer %d", layerIdx+1)))
++		for _, id := range layer {
++			n, ok := byID[id]
++			if !ok {
++				continue
++			}
++			icon, iconColor := dagNodeIcon(n.Status, m.theme)
++			iso := "ro"
++			if n.Spec.Isolation == dag.IsolationWorktree {
++				iso = "wt"
++			}
++			elapsed := ""
++			if !n.StartedAt.IsZero() {
++				end := n.FinishedAt
++				if end.IsZero() {
++					end = time.Now()
++				}
++				elapsed = fmt.Sprintf(" %s", end.Sub(n.StartedAt).Truncate(100*time.Millisecond))
++			}
++			extra := ""
++			if n.Activity != "" {
++				extra = " · " + singleLine(n.Activity)
++			} else if n.Output.Error != "" {
++				extra = " · " + singleLine(n.Output.Error)
++			} else if n.Output.DiffStat != "" {
++				extra = " · " + singleLine(n.Output.DiffStat)
++			}
++			line := fmt.Sprintf("  %s %-14s [%s/%s]%s%s", icon, n.Spec.ID, n.Spec.Kind, iso, elapsed, extra)
++			line = ansi.Truncate(terminaltext.Clean(line), innerWidth, "…")
++			if flatIdx == m.dag.selected {
++				rows = append(rows, textStyle(m.theme.SurfaceForeground).Background(lipgloss.Color(m.theme.Surface)).Bold(true).Width(innerWidth).Render(line))
++			} else {
++				rows = append(rows, textStyle(iconColor).Render(line))
++			}
++			flatIdx++
++		}
++	}
++
++	content := strings.Join(rows, "\n")
++	hint := "↑/↓ select · Enter inspect · d diff · c cancel · r retry · p pause · Esc back"
++	return m.renderDAGFrame("Task DAG", hint, content, width, height)
++}
++
++func (m model) renderDAGFrame(title, hint, content string, width, height int) string {
++	bodyHeight := max(1, height-2)
++	body := renderSurface(textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).Width(max(1, width-2)).Height(bodyHeight).Padding(0, 1), content)
++	if m.theme.Delimiter != "" {
++		return m.framedPane(title, hint, body, m.theme.Background, width)
++	}
++	return m.heading(title, hint, m.theme.Background, m.theme.Accent, m.theme.Hint, width) + "\n" + body
++}
++
++func (m *model) refreshDAGDetails() {
++	node, ok := m.dag.selectedNode()
++	if !ok {
++		return
++	}
++	var b strings.Builder
++	fmt.Fprintf(&b, "Node:       %s (%s)\n", node.Spec.ID, node.Spec.Title)
++	fmt.Fprintf(&b, "Kind:       %s · Isolation: %s · Status: %s (attempt %d)\n", node.Spec.Kind, node.Spec.Isolation, node.Status, node.Attempt)
++	if len(node.Spec.DependsOn) > 0 {
++		fmt.Fprintf(&b, "Depends on: %s\n", strings.Join(node.Spec.DependsOn, ", "))
++	}
++	if node.Output.Commit != "" {
++		fmt.Fprintf(&b, "Commit:     %s\n", node.Output.Commit)
++	}
++	if node.Output.DiffStat != "" {
++		fmt.Fprintf(&b, "Diff stat:  %s\n", singleLine(node.Output.DiffStat))
++	}
++	b.WriteByte('\n')
++	if m.dag.showDiff {
++		b.WriteString("=== Git Diff ===\n")
++		if node.Output.Diff != "" {
++			b.WriteString(terminaltext.Clean(node.Output.Diff))
++		} else {
++			b.WriteString("(no diff recorded for this node)")
++		}
++	} else {
++		if node.Spec.Kind == dag.KindAgent {
++			b.WriteString("=== Prompt ===\n")
++			b.WriteString(terminaltext.Clean(node.Spec.Prompt))
++		} else {
++			b.WriteString("=== Command ===\n")
++			b.WriteString(terminaltext.Clean(node.Spec.Command))
++		}
++		b.WriteString("\n\n=== Output ===\n")
++		switch {
++		case node.Output.Error != "":
++			b.WriteString("Error: " + terminaltext.Clean(node.Output.Error) + "\n")
++			if node.Output.Summary != "" {
++				b.WriteString("\n" + terminaltext.Clean(node.Output.Summary))
++			}
++		case node.Output.Summary != "":
++			b.WriteString(terminaltext.Clean(node.Output.Summary))
++		case node.Activity != "":
++			b.WriteString("Live activity: " + terminaltext.Clean(node.Activity))
++		default:
++			b.WriteString("(no output yet)")
++		}
++	}
++	rendered := renderSurface(textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).Width(max(1, m.details.Width())).Padding(0, 1), b.String())
++	m.details.SetContent(rendered)
++}
++
++func (m model) dagHelpBindings() []key.Binding {
++	if m.dag.inspectOpen {
++		return []key.Binding{
++			scrollKey,
++			key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "toggle diff")),
++			key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "DAG list")),
++			quitKey,
++		}
++	}
++	return []key.Binding{
++		key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "select")),
++		key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "inspect")),
++		key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "diff")),
++		key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "cancel")),
++		key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "retry")),
++		key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "pause/resume")),
++		key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "close")),
++	}
++}
++
++func dagNodeIcon(status dag.NodeStatus, t theme) (string, string) {
++	switch status {
++	case dag.StatusPending:
++		return "○", t.Muted
++	case dag.StatusRunning:
++		return "⠋", t.Warning
++	case dag.StatusCompleted:
++		return "✓", t.Success
++	case dag.StatusFailed:
++		return "✗", t.Error
++	case dag.StatusCanceled, dag.StatusSkipped:
++		return "⊘", t.Muted
++	default:
++		return "·", t.Muted
++	}
++}
+diff --git a/cmd/unreal-agent-tui/dag_test.go b/cmd/unreal-agent-tui/dag_test.go
+new file mode 100644
+index 0000000..2f7521f
+--- /dev/null
++++ b/cmd/unreal-agent-tui/dag_test.go
+@@ -0,0 +1,87 @@
++package main
++
++import (
++	"context"
++	"strings"
++	"testing"
++	"time"
++
++	tea "charm.land/bubbletea/v2"
++	"github.com/unreallabsai/unreal-agent/cmd/internal/dag"
++)
++
++func TestTUIDAGPanelNavigationInspectAndControls(t *testing.T) {
++	ctx := context.Background()
++	rt := dag.NewRuntime(ctx, dag.RuntimeConfig{
++		Workspace: t.TempDir(),
++		StateDir:  t.TempDir(),
++		Shell:     "/bin/sh",
++	})
++	defer rt.Close()
++
++	snap, err := rt.Start(ctx, dag.StartRequest{
++		Name: "ui-test",
++		Nodes: []dag.NodeSpec{
++			{ID: "first", Kind: dag.KindShell, Command: "echo hello"},
++			{ID: "second", Kind: dag.KindShell, DependsOn: []string{"first"}, Command: "exit 1"},
++		},
++	})
++	if err != nil {
++		t.Fatalf("Start: %v", err)
++	}
++	failed, err := rt.Wait(ctx, snap.ID, 5*time.Second)
++	if err != nil {
++		t.Fatalf("Wait: %v", err)
++	}
++
++	th, err := loadTheme(defaultTheme)
++	if err != nil {
++		t.Fatalf("loadTheme: %v", err)
++	}
++	m := newModel(ctx, nil, nil, "/workspace", "/runs", options{provider: "test", model: "m", effort: "low", theme: th})
++	m.dag.runtime = rt
++	m.width, m.height = 110, 32
++	m.resize()
++
++	// Receive live snapshot.
++	updated, _ := m.Update(dagSnapshotMsg{snap: failed})
++	m = updated.(model)
++	if badge := m.dagStatusBadge(); !strings.Contains(badge, "1/2") || !strings.Contains(badge, "failed") {
++		t.Fatalf("unexpected badge: %q", badge)
++	}
++
++	// Open DAG panel via Ctrl+G.
++	updated, _ = m.Update(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
++	m = updated.(model)
++	if !m.dag.open {
++		t.Fatal("expected Ctrl+G to open DAG panel")
++	}
++	view := m.View().Content
++	if !strings.Contains(view, "ui-test") || !strings.Contains(view, "first") || !strings.Contains(view, "second") {
++		t.Fatalf("DAG panel missing nodes:\n%s", view)
++	}
++
++	// Move selection down to "second" and inspect it.
++	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
++	m = updated.(model)
++	if m.dag.selected != 1 {
++		t.Fatalf("selected = %d, want 1", m.dag.selected)
++	}
++	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
++	m = updated.(model)
++	if !m.dag.inspectOpen {
++		t.Fatal("expected Enter to open node inspector")
++	}
++
++	// Esc returns to DAG list, Esc again closes DAG panel.
++	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
++	m = updated.(model)
++	if m.dag.inspectOpen || !m.dag.open {
++		t.Fatalf("unexpected state after first Esc: open=%v inspect=%v", m.dag.open, m.dag.inspectOpen)
++	}
++	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
++	m = updated.(model)
++	if m.dag.open {
++		t.Fatal("expected second Esc to close DAG panel")
 +	}
 +}
 diff --git a/cmd/unreal-agent-tui/files.go b/cmd/unreal-agent-tui/files.go
@@ -1256,18 +1816,100 @@ index 0000000..a5c7ac0
 +	}
 +}
 diff --git a/cmd/unreal-agent-tui/run.go b/cmd/unreal-agent-tui/run.go
-index 6d603d5..84a9764 100644
+index 6d603d5..a74ad13 100644
 --- a/cmd/unreal-agent-tui/run.go
 +++ b/cmd/unreal-agent-tui/run.go
-@@ -262,6 +262,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, output
+@@ -14,6 +14,7 @@ import (
+ 	"uuid"
+ 
+ 	tea "charm.land/bubbletea/v2"
++	"github.com/unreallabsai/unreal-agent/cmd/internal/dag"
+ 	"github.com/unreallabsai/unreal-agent/cmd/internal/providers"
+ 	"github.com/unreallabsai/unreal-agent/cmd/internal/xdgpath"
+ 	"github.com/unreallabsai/unreal-agent/cmd/unreal-agent-tui/internal/reasoning"
+@@ -222,12 +223,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, output
+ 	}); err != nil {
+ 		return err
+ 	}
+-	operations := operation.NewLocalOperationManager(runCtx)
+-	defer func() {
+-		cancel()
+-		for range operations.Updates() {
+-		}
+-	}()
+ 	shell := strings.TrimSpace(getenv("SHELL"))
+ 	if shell == "" {
+ 		shell = "/bin/sh"
+@@ -237,19 +232,44 @@ func run(ctx context.Context, args []string, getenv func(string) string, output
+ 		return err
+ 	}
+ 	skills, skillErrors := tool.DiscoverSkills(filepath.Join(workspace, ".harness", "skills"))
++	dagDir := filepath.Join(operationDirectory, "dag")
++	dagRuntime := dag.NewRuntime(runCtx, dag.RuntimeConfig{
++		Workspace: workspace,
++		StateDir:  dagDir,
++		Shell:     shell,
++		Inbox:     inputs,
++		Executor: dag.MultiExecutor{
++			Shell: dag.ShellExecutor{Shell: shell},
++			Agent: dag.NewAgentExecutor(dag.AgentExecutorConfig{
++				LLM:      client,
++				Model:    selectedModel,
++				Shell:    shell,
++				StateDir: dagDir,
++				Skills:   skills,
++			}),
++		},
++	})
++	defer dagRuntime.Close()
++	operations := operation.NewLocalOperationManager(runCtx, dag.NewRemoteJobHandler(runCtx, dagRuntime))
++	defer func() {
++		cancel()
++		for range operations.Updates() {
++		}
++	}()
+ 	enabled := []string{tool.BashName, tool.ViewImageName}
+ 	if len(skills) > 0 {
+ 		enabled = append(enabled, tool.SkillUseName)
+ 	}
+-	registry := tool.NewRegistry(tool.StaticTranslators{
++	baseRegistry := tool.NewRegistry(tool.StaticTranslators{
+ 		Bash:      bash.New(bash.Config{Shell: shell, Directory: workspace, BaseDirectory: operationDirectory}),
+ 		ViewImage: viewimage.New(viewimage.Config{Directory: workspace}),
+ 	}, enabled...)
+ 	for _, skill := range skills {
+-		if _, err := registry.RegisterSkill(skill); err != nil {
++		if _, err := baseRegistry.RegisterSkill(skill); err != nil {
+ 			return fmt.Errorf("register skill %q: %w", skill.Name, err)
+ 		}
+ 	}
++	registry := dag.WrapRegistry(baseRegistry, dag.NewTranslator())
+ 	builder := contextbuilder.NewBuilder(skills...)
+ 	builder.SetSystemPrompt("Before starting long-running tools, give the user one brief progress update in the same response as the tool calls. Do not repeat waiting messages.")
+ 	builder.SetModel(selectedModel)
+@@ -262,12 +282,21 @@ func run(ctx context.Context, args []string, getenv func(string) string, output
  		ToolHeartbeatInterval: 10 * time.Minute,
  	})
  	ui := newModel(runCtx, inputs, registry, workspace, directory, opts)
++	ui.dag.runtime = dagRuntime
 +	ui.review = newReviewSetup(opts, directory, string(id), append(os.Environ(), "UNREAL_HARNESS_LLM_PROVIDER="+opts.provider, "UNREAL_HARNESS_LLM_BASE_URL="+opts.baseURL))
  	for _, err := range skillErrors {
  		ui.append("Skill error", err.Error())
  	}
-@@ -279,10 +280,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, output
+ 	screen := &mouseScreen{model: ui}
+ 	program := tea.NewProgram(screen,
+ 		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(outputTTY), tea.WithFilter(screen.filter))
++	dagUpdates, unsubDAG := dagRuntime.Subscribe()
++	defer unsubDAG()
++	go func() {
++		for snap := range dagUpdates {
++			program.Send(dagSnapshotMsg{snap: snap})
++		}
++	}()
+ 	observer := store.AddObserver(func(_ session.ID, item sessionstore.Item) { program.Send(item) })
+ 	defer store.RemoveObserver(observer)
+ 	done := make(chan error, 1)
+@@ -279,10 +308,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, output
  		program.Send(runEnded{err: err})
  	}()
  	_, uiErr := program.Run()
@@ -1642,7 +2284,7 @@ index 0000000..8f354e0
 +	}
 +}
 diff --git a/cmd/unreal-agent-tui/tools.go b/cmd/unreal-agent-tui/tools.go
-index a2ad988..51f327d 100644
+index a2ad988..06fd9cd 100644
 --- a/cmd/unreal-agent-tui/tools.go
 +++ b/cmd/unreal-agent-tui/tools.go
 @@ -5,6 +5,7 @@ import (
@@ -1671,7 +2313,33 @@ index a2ad988..51f327d 100644
  		m.tools = slices.Insert(m.tools, 0, toolCard{key: key, name: "Tool", status: awaiting})
  		index = 0
  	}
-@@ -100,7 +105,11 @@ func (m *model) refreshDetails() {
+@@ -38,6 +43,9 @@ func toolSummary(name, arguments string) string {
+ 	var input struct {
+ 		Command string `json:"command"`
+ 		Path    string `json:"path"`
++		Action  string `json:"action"`
++		Name    string `json:"name"`
++		NodeID  string `json:"node_id"`
+ 	}
+ 	if json.Unmarshal([]byte(arguments), &input) == nil {
+ 		switch name {
+@@ -45,6 +53,15 @@ func toolSummary(name, arguments string) string {
+ 			arguments = input.Command
+ 		case "ViewImage":
+ 			arguments = input.Path
++		case "DAG":
++			parts := []string{input.Action}
++			if input.Name != "" {
++				parts = append(parts, input.Name)
++			}
++			if input.NodeID != "" {
++				parts = append(parts, input.NodeID)
++			}
++			arguments = strings.TrimSpace(strings.Join(parts, " "))
+ 		}
+ 	}
+ 	return ansi.Truncate(singleLine(arguments), 160, "…")
+@@ -100,7 +117,11 @@ func (m *model) refreshDetails() {
  	title := textStyle(m.theme.Accent).Bold(true).Render(singleLine(card.name)) +
  		textStyle(m.theme.Muted).Render(" · ") + textStyle(color).Render(status)
  	output := terminaltext.Clean(card.output)
@@ -1684,7 +2352,7 @@ index a2ad988..51f327d 100644
  		if rendered, err := renderer.Render(output); err == nil {
  			output = strings.Trim(terminaltext.CleanStyled(rendered), "\n")
  		}
-@@ -109,7 +118,7 @@ func (m *model) refreshDetails() {
+@@ -109,7 +130,7 @@ func (m *model) refreshDetails() {
  		output += "\n\n" + textStyle(m.theme.Muted).Render(card.paths)
  	}
  	output = renderSurface(textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).
@@ -1693,7 +2361,7 @@ index a2ad988..51f327d 100644
  	content := title + "\n\n" +
  		m.labelValue(m.details.Width(), "Call", singleLine(card.key.call)) + "\n" +
  		m.labelValue(m.details.Width(), "Arguments", boundedDetail(arguments, 16000)) +
-@@ -149,6 +158,62 @@ func (m model) toolIndicators(width int) string {
+@@ -149,6 +170,62 @@ func (m model) toolIndicators(width int) string {
  	return ansi.Truncate(strings.Join(indicators, " "), width, "…")
  }
  
@@ -1756,7 +2424,7 @@ index a2ad988..51f327d 100644
  func (m model) toolPane(width, height int) string {
  	framed := m.theme.Delimiter != ""
  	if framed {
-@@ -161,7 +226,7 @@ func (m model) toolPane(width, height int) string {
+@@ -161,7 +238,7 @@ func (m model) toolPane(width, height int) string {
  		lines = []string{""}
  	}
  	available := max(0, height-len(lines))
@@ -1926,7 +2594,7 @@ index 0000000..fd897a0
 +	}
 +}
 diff --git a/cmd/unreal-agent-tui/ui.go b/cmd/unreal-agent-tui/ui.go
-index 327fd6d..bf0348d 100644
+index 327fd6d..b9319ec 100644
 --- a/cmd/unreal-agent-tui/ui.go
 +++ b/cmd/unreal-agent-tui/ui.go
 @@ -5,6 +5,7 @@ import (
@@ -1950,7 +2618,7 @@ index 327fd6d..bf0348d 100644
  }
  
  type model struct {
-@@ -71,6 +74,10 @@ type model struct {
+@@ -71,6 +74,11 @@ type model struct {
  	inputs                              inbox.Writer
  	composer                            textarea.Model
  	files                               filePicker
@@ -1958,10 +2626,11 @@ index 327fd6d..bf0348d 100644
 +	review                              reviewSetup
 +	reviewing                           *exec.Cmd
 +	reviewDone                          chan struct{}
++	dag                                 dagUI
  	conversation                        viewport.Model
  	details                             viewport.Model
  	detailsOpen                         bool
-@@ -81,6 +88,7 @@ type model struct {
+@@ -81,6 +89,7 @@ type model struct {
  	theme                               theme
  	tools                               []toolCard
  	selected                            int
@@ -1969,16 +2638,24 @@ index 327fd6d..bf0348d 100644
  	toolsFocused                        bool
  	toolsCollapsed                      bool
  	selection                           textSelection
-@@ -183,6 +191,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -183,6 +192,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  			m.workStarted = time.Now()
  			cmd = m.workSpinner.Tick
  		}
 +	case reviewFinished:
 +		cmd = m.finishReview(msg)
++	case dagSnapshotMsg:
++		m.applyDAGSnapshot(msg.snap)
++	case dagActionResult:
++		if msg.err != nil {
++			m.append("DAG", fmt.Sprintf("%s failed: %v", msg.label, msg.err))
++		} else {
++			m.applyDAGSnapshot(msg.snap)
++		}
  	case submitted:
  		m.sending = false
  		if msg.err != nil {
-@@ -206,6 +216,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -206,6 +225,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  		return m, nil
  	case tea.MouseClickMsg:
  		if msg.Button == tea.MouseLeft {
@@ -1988,17 +2665,20 @@ index 327fd6d..bf0348d 100644
  			m.beginSelection(msg.Mouse())
  		}
  		return m, nil
-@@ -229,6 +242,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -229,6 +251,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  		if m.filePickerKey(msg) {
  			return m, nil
  		}
 +		if m.commandPickerKey(msg) {
 +			return m, nil
 +		}
++		if handled, dagCmd := m.dagKey(msg); handled {
++			return m, dagCmd
++		}
  		if key.Matches(msg, reasoningKey) {
  			follow := m.followConversation()
  			m.selection = textSelection{}
-@@ -250,6 +266,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -250,6 +278,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  			m.toolsFocused = !m.toolsCollapsed && m.width < 90
  			if m.toolsFocused {
  				m.selected = 0
@@ -2006,7 +2686,7 @@ index 327fd6d..bf0348d 100644
  				m.toolsCollapsed = false
  				m.composer.Blur()
  			} else {
-@@ -282,6 +299,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -282,6 +311,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  			m.toolsFocused = !m.toolsFocused
  			if m.toolsFocused {
  				m.selected = 0
@@ -2014,7 +2694,7 @@ index 327fd6d..bf0348d 100644
  				m.toolsCollapsed = false
  				m.composer.Blur()
  			} else {
-@@ -295,10 +313,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -295,10 +325,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  			switch {
  			case key.Matches(msg, sendKey):
  				if len(m.tools) > 0 {
@@ -2026,7 +2706,7 @@ index 327fd6d..bf0348d 100644
  				}
  			case key.Matches(msg, selectKey, scrollKey):
  				step := 1
-@@ -309,6 +324,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -309,6 +336,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  					step = -step
  				}
  				m.selected = max(0, min(len(m.tools)-1, m.selected+step))
@@ -2034,7 +2714,7 @@ index 327fd6d..bf0348d 100644
  			}
  			return m, nil
  		}
-@@ -317,19 +333,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+@@ -317,19 +345,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
  			m.closeFilePicker()
  			return m, tea.Quit
  		case key.Matches(msg, sendKey):
@@ -2055,7 +2735,7 @@ index 327fd6d..bf0348d 100644
  		case key.Matches(msg, newlineKey):
  			m.composer.InsertString("\n")
  		case key.Matches(msg, scrollKey):
-@@ -411,6 +415,7 @@ func (m *model) apply(item sessionstore.Item) {
+@@ -411,6 +427,7 @@ func (m *model) apply(item sessionstore.Item) {
  		card := m.card(callKey{data.TurnID, data.CallID})
  		result := m.readToolResult(card, data)
  		card.output, card.paths = resultText(result)
@@ -2063,7 +2743,7 @@ index 327fd6d..bf0348d 100644
  		if card.output == "" {
  			card.output = boundedDetail(card.failure, 32000)
  		}
-@@ -450,56 +455,60 @@ func (m *model) renderConversation() {
+@@ -450,56 +467,60 @@ func (m *model) renderConversation() {
  	}
  	intro := renderSurface(textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).Width(width), content)
  	blocks := []string{intro}
@@ -2166,7 +2846,7 @@ index 327fd6d..bf0348d 100644
  		}
  	}
  	m.conversation.SetContent(strings.Join(blocks, "\n\n"))
-@@ -532,7 +541,7 @@ func (m *model) resize() {
+@@ -532,7 +553,7 @@ func (m *model) resize() {
  		m.conversation.SetWidth(chatWidth)
  		m.renderConversation()
  	}
@@ -2175,7 +2855,7 @@ index 327fd6d..bf0348d 100644
  	detailWidth := width - 1
  	if m.theme.Delimiter != "" {
  		detailWidth--
-@@ -636,12 +645,14 @@ func (m model) View() tea.View {
+@@ -636,14 +657,30 @@ func (m model) View() tea.View {
  	if m.toolsCollapsed || m.width < 90 {
  		hint = "Tools · Shift+Tab ‹"
  	}
@@ -2190,9 +2870,40 @@ index 327fd6d..bf0348d 100644
 +		body = m.heading("", hint, m.theme.Background, m.theme.Accent, m.theme.Hint, chatWidth) + "\n" +
 +			renderSurface(pane.PaddingLeft(0).PaddingBottom(1), conversation)
  	}
- 	if m.detailsOpen {
+-	if m.detailsOpen {
++	if m.dag.open {
++		if m.dag.inspectOpen {
++			details := m.selection.render(m.details, true, m.theme)
++			title := "DAG node"
++			if m.dag.showDiff {
++				title = "DAG node diff"
++			}
++			body = strings.Repeat(" ", width) + "\n" + renderSurface(pane.PaddingLeft(0), details)
++			if m.theme.Delimiter != "" {
++				body = m.framedPane(title, "d toggle diff · Esc back · Tab input", details, m.theme.Background, width)
++			}
++		} else {
++			body = m.dagPane(width, m.conversation.Height()+2)
++		}
++	} else if m.detailsOpen {
  		details := m.selection.render(m.details, true, m.theme)
-@@ -663,6 +674,9 @@ func (m model) View() tea.View {
+ 		body = strings.Repeat(" ", width) + "\n" + renderSurface(pane.PaddingLeft(0), details)
+ 		if m.theme.Delimiter != "" {
+@@ -654,6 +691,13 @@ func (m model) View() tea.View {
+ 	} else if m.toolsFocused {
+ 		body = m.toolPane(width, m.conversation.Height()+2)
+ 	}
++	if badge := m.dagStatusBadge(); badge != "" {
++		if indicators != "" {
++			indicators = badge + " · " + indicators
++		} else {
++			indicators = badge
++		}
++	}
+ 	status = ansi.Truncate(status, statusWidth-ansi.StringWidth(indicators)-1, "…")
+ 	status += strings.Repeat(" ", statusWidth-ansi.StringWidth(status)-ansi.StringWidth(indicators)) + indicators
+ 	statusRow := renderSurface(textStyle(m.theme.StatusForeground).Background(lipgloss.Color(m.theme.Status)).
+@@ -663,6 +707,9 @@ func (m model) View() tea.View {
  	if picker := m.filePickerView(width); picker != "" {
  		parts = append(parts, leftInset.Render(picker))
  	}
@@ -2202,7 +2913,27 @@ index 327fd6d..bf0348d 100644
  	input := renderSurface(textStyle(m.theme.SurfaceForeground).Background(lipgloss.Color(m.theme.Surface)).Width(m.width).Padding(y, 2), m.composer.View())
  	if m.theme.Delimiter != "" {
  		input = leftInset.Render(m.framedPane("Message", "", renderSurface(textStyle(m.theme.SurfaceForeground).
-@@ -701,6 +715,13 @@ func (m model) helpView(width int) string {
+@@ -677,7 +724,7 @@ func (m model) View() tea.View {
+ 	view.MouseMode = tea.MouseModeCellMotion
+ 	view.KeyboardEnhancements.ReportAlternateKeys = true
+ 	view.WindowTitle = "Unreal Agent"
+-	if !m.toolsFocused {
++	if !m.toolsFocused && !m.dag.open {
+ 		view.Cursor = m.composer.Cursor()
+ 	}
+ 	if view.Cursor != nil {
+@@ -694,13 +741,23 @@ func (m model) helpView(width int) string {
+ 	if m.hideReasoning {
+ 		reasoning.SetHelp("F3", "show reasoning")
+ 	}
+-	bindings := []key.Binding{enter, tab, reasoning, quitKey, newlineKey, scrollKey}
++	bindings := []key.Binding{enter, tab, dagToggleKey, reasoning, quitKey, newlineKey, scrollKey}
++	if m.dag.open {
++		bindings = m.dagHelpBindings()
++	}
+ 	if m.files.open {
+ 		selectFile := key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "files"))
+ 		accept := key.NewBinding(key.WithKeys("enter", "tab"), key.WithHelp("Enter/Tab", "insert"))
  		cancel := key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "cancel"))
  		bindings = []key.Binding{selectFile, accept, cancel, quitKey}
  	}
@@ -2216,7 +2947,7 @@ index 327fd6d..bf0348d 100644
  	if m.toolsFocused {
  		enter.SetHelp("Enter", "view")
  		tab.SetHelp("Tab", "input")
-@@ -717,3 +738,37 @@ func (m model) helpView(width int) string {
+@@ -717,3 +774,41 @@ func (m model) helpView(width int) string {
  	hints.Styles.ShortSeparator, hints.Styles.Ellipsis = muted, muted
  	return hints.ShortHelpView(bindings)
  }
@@ -2230,6 +2961,10 @@ index 327fd6d..bf0348d 100644
 +	}
 +	// Fields also permits tabs/newlines between the command and its arguments.
 +	fields := strings.Fields(text)
++	if len(fields) > 0 && fields[0] == "/dag" {
++		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/dag"))
++		return m.handleDAGCommand(rest)
++	}
 +	if len(fields) > 0 && fields[0] == "/review" {
 +		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/review"))
 +		return m.startReview(rest)
