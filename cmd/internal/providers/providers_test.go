@@ -24,7 +24,7 @@ func TestAnthropicCacheTTLConfiguration(t *testing.T) {
 		name, value string
 		want        string
 	}{
-		{name: "unset"},
+		{name: "unset", want: "1h"},
 		{name: "5m", value: "5m", want: "5m"},
 		{name: "1h", value: "1h", want: "1h"},
 	} {

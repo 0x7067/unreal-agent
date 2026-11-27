@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -21,9 +20,9 @@ import (
 	"github.com/unreallabsai/unreal-agent/harness/coordinator"
 	"github.com/unreallabsai/unreal-agent/harness/inbox"
 	"github.com/unreallabsai/unreal-agent/harness/llm"
+	"github.com/unreallabsai/unreal-agent/harness/llm/clients/openrouter"
 	"github.com/unreallabsai/unreal-agent/harness/llm/responsesapi"
 	"github.com/unreallabsai/unreal-agent/harness/operation"
-	"github.com/unreallabsai/unreal-agent/harness/primitives"
 	"github.com/unreallabsai/unreal-agent/harness/session"
 	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
 	"github.com/unreallabsai/unreal-agent/harness/sessionstore/localfile"
@@ -180,23 +179,11 @@ func (h Harness) newModelAdapter(selected providers.Provider, base string) (llm.
 }
 
 func newLoopbackModelAdapter(apiKey, base string) (llm.Adapter, func() error, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(base), "/")
-	remote := primitives.NewRemoteClientWithHTTPClient(LoopbackHTTPClient())
-	adapter, err := responsesapi.NewAdapter(remote, responsesapi.Config{
-		Endpoint: baseURL + "/responses",
-		Headers: map[string][]string{
-			"Authorization": {"Bearer " + apiKey},
-			"Content-Type":  {"application/json"},
-		},
-		CacheKeyPlacement: responsesapi.CacheKeyPlacement{Header: "x-session-id"},
-		Extensions: map[string]jsontext.Value{
-			"cache_control": jsontext.Value(`{"type":"ephemeral","ttl":"1h"}`),
-		},
-	})
+	client, err := openrouter.NewClient(openrouter.Config{APIKey: apiKey, BaseURL: base, HTTPClient: LoopbackHTTPClient()})
 	if err != nil {
-		return nil, nil, errors.Join(err, remote.Close())
+		return nil, nil, err
 	}
-	return adapter, remote.Close, nil
+	return client, client.Close, nil
 }
 
 func (h Harness) run(ctx context.Context, adapter llm.Adapter, req review.AgentRequest) (review.AgentResult, error) {

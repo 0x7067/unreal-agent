@@ -48,11 +48,20 @@ func TestClientCallsResponsesAPI(t *testing.T) {
 		if err := json.UnmarshalRead(request.Body, &body); err != nil {
 			t.Errorf("decode request: %v", err)
 		}
-		if body.Model != "openai/gpt-test" || (body.Stream == nil || !*body.Stream) {
+		if body.Stream == nil || !*body.Stream {
 			t.Errorf("body = %#v", body)
 		}
-		if body.CacheControl == nil || body.CacheControl.Type != "ephemeral" || body.CacheControl.TTL != "1h" {
-			t.Errorf("cache_control = %#v", body.CacheControl)
+		switch body.Model {
+		case "anthropic/claude-fable-5.2":
+			if body.CacheControl == nil || body.CacheControl.Type != "ephemeral" || body.CacheControl.TTL != "1h" {
+				t.Errorf("Claude cache_control = %#v", body.CacheControl)
+			}
+		case "openai/gpt-6-luna", "qwen/qwen4-max":
+			if body.CacheControl != nil {
+				t.Errorf("%s cache_control = %#v", body.Model, body.CacheControl)
+			}
+		default:
+			t.Errorf("unexpected model %q", body.Model)
 		}
 		if got := request.Header.Get("x-session-id"); got != cacheKey || body.PromptCacheKey != nil {
 			t.Errorf("cache placement: header = %q, body = %v", got, body.PromptCacheKey)
@@ -72,19 +81,21 @@ func TestClientCallsResponsesAPI(t *testing.T) {
 			t.Errorf("close client: %v", err)
 		}
 	})
-	request := llm.Request{
-		Model: llm.Model{ID: "openai/gpt-test"},
-		Input: []llm.Item{{
-			Type: llm.ItemMessage,
-			Data: llm.Message{Role: llm.RoleUser, Text: "hello"},
-		}},
-	}
-	response, err := client.Respond(t.Context(), request, llm.RequestOptions{CacheKey: "session-1"})
-	if err != nil {
-		t.Fatalf("respond: %v", err)
-	}
-	<-requestSeen
-	if response.ID != "resp-1" || response.Stop != llm.StopComplete {
-		t.Fatalf("response = %#v", response)
+	for _, model := range []string{"anthropic/claude-fable-5.2", "openai/gpt-6-luna", "qwen/qwen4-max"} {
+		request := llm.Request{
+			Model: llm.Model{ID: model},
+			Input: []llm.Item{{
+				Type: llm.ItemMessage,
+				Data: llm.Message{Role: llm.RoleUser, Text: "hello"},
+			}},
+		}
+		response, err := client.Respond(t.Context(), request, llm.RequestOptions{CacheKey: "session-1"})
+		if err != nil {
+			t.Fatalf("respond: %v", err)
+		}
+		<-requestSeen
+		if response.ID != "resp-1" || response.Stop != llm.StopComplete {
+			t.Fatalf("response = %#v", response)
+		}
 	}
 }

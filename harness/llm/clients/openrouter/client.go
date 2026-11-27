@@ -3,6 +3,7 @@ package openrouter
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/unreallabsai/unreal-agent/harness/llm"
@@ -15,6 +16,7 @@ type Config struct {
 	BaseURL     string
 	MaxAttempts *int
 	Trace       func(Exchange)
+	HTTPClient  *http.Client
 }
 
 type Exchange = responsesapi.Exchange
@@ -35,7 +37,12 @@ func NewClient(config Config) (*Client, error) {
 		return nil, errors.New("OpenRouter base URL must be set")
 	}
 
-	remote := primitives.NewRemoteClient()
+	var remote *primitives.RemoteClient
+	if config.HTTPClient != nil {
+		remote = primitives.NewRemoteClientWithHTTPClient(config.HTTPClient)
+	} else {
+		remote = primitives.NewRemoteClient()
+	}
 	adapter, err := responsesapi.NewAdapter(remote, responsesapi.Config{
 		Endpoint: baseURL + "/responses",
 		Headers: map[string][]string{
@@ -45,16 +52,12 @@ func NewClient(config Config) (*Client, error) {
 		Trace:             config.Trace,
 		MaxAttempts:       config.MaxAttempts,
 		CacheKeyPlacement: responsesapi.CacheKeyPlacement{Header: "x-session-id"},
-		// OpenRouter only caches prompts for upstreams that need explicit breakpoints
-		// (Anthropic among them) when the request opts in; the top-level field places
-		// the breakpoint on the last cacheable block and moves it forward each turn.
-		// With the x-session-id header, every turn of a session lands on one warm upstream.
-		// The one-hour TTL survives the gaps an agent session produces (a long tool
-		// call, a many-minute reasoning turn, the tool heartbeat); it costs 2x instead
-		// of 1.25x on the small per-turn cache writes and saves a full-prefix rewrite
-		// per gap.
-		Extensions: map[string]jsontext.Value{
-			"cache_control": jsontext.Value(`{"type":"ephemeral","ttl":"1h"}`),
+		// Responses supports top-level cache breakpoints for Claude.
+		ModelExtensions: func(model string) map[string]jsontext.Value {
+			if strings.HasPrefix(model, "anthropic/claude-") {
+				return map[string]jsontext.Value{"cache_control": jsontext.Value(`{"type":"ephemeral","ttl":"1h"}`)}
+			}
+			return nil
 		},
 	})
 	if err != nil {

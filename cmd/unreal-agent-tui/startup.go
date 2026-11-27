@@ -19,7 +19,7 @@ const launchExamples = `Sign in with Codex, then run without flags:
 
 Or choose a provider explicitly:
   OPENAI_API_KEY=YOUR_API_KEY unreal-agent-tui -provider openai -model gpt-6.1-sol
-  unreal-agent-tui -provider ollama -model qwen3.8:27b`
+  unreal-agent-tui -provider home-llama`
 
 type subscriptionDialog struct {
 	opts          options

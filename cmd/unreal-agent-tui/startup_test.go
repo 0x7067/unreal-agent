@@ -26,6 +26,8 @@ func TestStartupDefaultsAndOverrides(t *testing.T) {
 		{name: "explicit Codex", args: []string{"-provider", "openai-codex"}, provider: "openai-codex", model: "gpt-6.1-sol", effort: "high", theme: "turbo-vision"},
 		{name: "Codex default effort", args: []string{"-effort", "default"}, model: "gpt-6.1-sol", effort: "high", theme: "turbo-vision"},
 		{name: "explicit OpenAI", args: []string{"-provider", "openai"}, provider: "openai", model: "gpt-6-astra", effort: "medium", theme: "turbo-vision"},
+		{name: "OpenCode Go", args: []string{"-provider", "opencode-go"}, provider: "opencode-go", model: "gpt-6-luna", effort: "medium", theme: "turbo-vision"},
+		{name: "local Qwen", env: map[string]string{"UNREAL_HARNESS_LLM_PROVIDER": "home-llama"}, provider: "home-llama", model: "qwen3.8-pi-cuda", effort: "medium", theme: "turbo-vision"},
 		{name: "explicit model", args: []string{"-model", "custom-model", "-effort", "low"}, model: "custom-model", effort: "low", theme: "turbo-vision"},
 		{name: "environment", env: map[string]string{"UNREAL_HARNESS_LLM_PROVIDER": "ollama", "UNREAL_HARNESS_LLM_MODEL": "qwen3.8:27b", "UNREAL_HARNESS_LLM_REASONING_EFFORT": "xhigh"}, provider: "ollama", model: "qwen3.8:27b", effort: "xhigh", theme: "turbo-vision"},
 		{name: "flags override environment", args: []string{"-provider", "openai-codex", "-model", "gpt-6-luna", "-effort", "low"}, env: map[string]string{"UNREAL_HARNESS_LLM_PROVIDER": "ollama", "UNREAL_HARNESS_LLM_MODEL": "qwen3.8:27b", "UNREAL_HARNESS_LLM_REASONING_EFFORT": "xhigh"}, provider: "openai-codex", model: "gpt-6-luna", effort: "low", theme: "turbo-vision"},
@@ -52,7 +54,7 @@ func TestStartupDefaultsAndOverrides(t *testing.T) {
 func TestStartupMissingProviderModel(t *testing.T) {
 	_, err := parseOptions([]string{"-provider", "ollama"}, func(string) string { return "" }, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), `provider "ollama" requires -model`) ||
-		!strings.Contains(err.Error(), "unreal-agent-tui -provider ollama -model qwen3.8:27b") {
+		!strings.Contains(err.Error(), "unreal-agent-tui -provider home-llama") {
 		t.Fatalf("missing model guidance = %v", err)
 	}
 }
@@ -113,7 +115,7 @@ func TestRunWithoutSubscriptionShowsLaunchExamples(t *testing.T) {
 			if err == nil {
 				t.Fatal("missing subscription started a session")
 			}
-			for _, text := range []string{"no usable Codex subscription login found", "codex -c", "unreal-agent-tui -provider openai -model gpt-6.1-sol", "unreal-agent-tui -provider ollama -model qwen3.8:27b"} {
+			for _, text := range []string{"no usable Codex subscription login found", "codex -c", "unreal-agent-tui -provider openai -model gpt-6.1-sol", "unreal-agent-tui -provider home-llama"} {
 				if !strings.Contains(err.Error(), text) {
 					t.Fatalf("startup guidance is missing %q: %v", text, err)
 				}
@@ -208,6 +210,9 @@ func TestSubscriptionDialogSelectors(t *testing.T) {
 		key           tea.Key
 		model, effort string
 	}{
+		{key: tea.Key{Code: tea.KeyRight}, model: "gpt-6.2-astra", effort: "high"},
+		{key: tea.Key{Code: tea.KeyRight}, model: "gpt-6.2-sol", effort: "high"},
+		{key: tea.Key{Code: tea.KeyRight}, model: "gpt-6.1-terra", effort: "high"},
 		{key: tea.Key{Code: tea.KeyRight}, model: "gpt-6-astra", effort: "high"},
 		{key: tea.Key{Code: tea.KeyRight}, model: "gpt-6-luna", effort: "high"},
 		{key: tea.Key{Code: tea.KeyRight}, model: "gpt-6-sol", effort: "high"},

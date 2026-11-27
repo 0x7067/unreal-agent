@@ -81,3 +81,16 @@ func TestClientCallsResponsesAPI(t *testing.T) {
 		t.Fatalf("response = %#v", response)
 	}
 }
+
+func TestPromptCacheOptionsMatchSupportedModels(t *testing.T) {
+	for _, model := range []string{"gpt-5.6", "gpt-5.6-sol", "gpt-6-luna", "gpt-6.2-astra"} {
+		if got := string(promptCacheOptions(model)["prompt_cache_options"]); got != `{"mode":"implicit","ttl":"30m"}` {
+			t.Errorf("%s cache options = %q", model, got)
+		}
+	}
+	for _, model := range []string{"gpt-5.5", "gpt-5.4", "custom-model"} {
+		if got := promptCacheOptions(model); len(got) != 0 {
+			t.Errorf("%s cache options = %q", model, got)
+		}
+	}
+}

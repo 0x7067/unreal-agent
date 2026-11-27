@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -61,6 +62,8 @@ type Config struct {
 	// body, such as OpenRouter's automatic prompt caching and upstream routing.
 	// A key that names a standard Responses API field is rejected per request.
 	Extensions map[string]jsontext.Value
+	// ModelExtensions supplies request fields that only apply to a particular model.
+	ModelExtensions func(model string) map[string]jsontext.Value
 }
 
 type adapter struct {
@@ -71,6 +74,7 @@ type adapter struct {
 	cacheKeyPlacement CacheKeyPlacement
 	maxAttempts       int
 	extensions        map[string]jsontext.Value
+	modelExtensions   func(string) map[string]jsontext.Value
 }
 
 var _ llm.Adapter = (*adapter)(nil)
@@ -97,6 +101,7 @@ func NewAdapter(remote *primitives.RemoteClient, config Config) (llm.Adapter, er
 		cacheKeyPlacement: config.CacheKeyPlacement,
 		maxAttempts:       maxAttempts,
 		extensions:        config.Extensions,
+		modelExtensions:   config.ModelExtensions,
 	}, nil
 }
 
@@ -109,7 +114,17 @@ func (adapter *adapter) Respond(ctx context.Context, request llm.Request, option
 	if adapter.cacheKeyPlacement.UsePromptCacheKeyField {
 		promptCacheKey = key
 	}
-	body, err := requestBody(request, promptCacheKey, adapter.extensions)
+	extensions := adapter.extensions
+	if adapter.modelExtensions != nil {
+		modelExtensions := adapter.modelExtensions(request.Model.ID)
+		if len(extensions) == 0 {
+			extensions = modelExtensions
+		} else if len(modelExtensions) != 0 {
+			extensions = maps.Clone(extensions)
+			maps.Copy(extensions, modelExtensions)
+		}
+	}
+	body, err := requestBody(request, promptCacheKey, extensions)
 	if err != nil {
 		return llm.Response{}, err
 	}

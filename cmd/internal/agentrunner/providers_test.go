@@ -106,7 +106,14 @@ func TestRunnerProviderRetries(t *testing.T) {
 				t.Parallel()
 				var attempts atomic.Int64
 				server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-					if request.Method != http.MethodPost || (request.URL.Path != "/responses" && request.URL.Path != "/messages") {
+					wantPath := "/responses"
+					switch provider.Name {
+					case "home-llama":
+						wantPath = "/chat/completions"
+					case "anthropic":
+						wantPath = "/messages"
+					}
+					if request.Method != http.MethodPost || request.URL.Path != wantPath {
 						t.Errorf("unexpected request %s %s", request.Method, request.URL.Path)
 						writer.WriteHeader(http.StatusNotFound)
 						return
@@ -160,6 +167,10 @@ func TestRunnerProviderDefaultModels(t *testing.T) {
 		switch provider.Name {
 		case "openai", "openai-codex":
 			want = "gpt-6-astra"
+		case "opencode-go":
+			want = "gpt-6-luna"
+		case "home-llama":
+			want = "qwen3.8-pi-cuda"
 		case "anthropic":
 			want = "claude-opus-5-5"
 		}

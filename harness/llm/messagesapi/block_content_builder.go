@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/unreallabsai/unreal-agent/harness/llm"
 	"github.com/unreallabsai/unreal-agent/internal/apijson"
 )
 
@@ -52,6 +53,10 @@ func newBlockContentBuilder(raw jsontext.Value) (*blockContentBuilder, error) {
 }
 
 func (block *blockContentBuilder) handleDelta(raw jsontext.Value) error {
+	return block.handleDeltaWithObserver(raw, nil)
+}
+
+func (block *blockContentBuilder) handleDeltaWithObserver(raw jsontext.Value, emit func(llm.StreamDelta)) error {
 	if block.finalized {
 		return fmt.Errorf("content block is finalized, cannot handle delta %q", raw)
 	}
@@ -68,8 +73,14 @@ func (block *blockContentBuilder) handleDelta(raw jsontext.Value) error {
 	switch {
 	case delta.Type == "text_delta" && block.kind == "text":
 		block.text.WriteString(delta.Text)
+		if emit != nil {
+			emit(llm.StreamDelta{Kind: llm.StreamDeltaText, Text: delta.Text})
+		}
 	case delta.Type == "thinking_delta" && block.kind == "thinking":
 		block.text.WriteString(delta.Thinking)
+		if emit != nil {
+			emit(llm.StreamDelta{Kind: llm.StreamDeltaReasoning, Text: delta.Thinking})
+		}
 	case delta.Type == "signature_delta" && block.kind == "thinking":
 		block.signature.WriteString(delta.Signature)
 	case delta.Type == "input_json_delta" && block.kind == "tool_use":

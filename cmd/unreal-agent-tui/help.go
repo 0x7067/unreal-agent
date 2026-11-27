@@ -56,7 +56,7 @@ func printHelp(flags *flag.FlagSet, output io.Writer) {
 		}
 		help.WriteString(name + "\n")
 	}
-	fmt.Fprintf(&help, "\n%s\n  unreal-agent-tui\n  unreal-agent-tui -provider openai-codex\n  unreal-agent-tui -provider ollama -model qwen3.8:27b\n  unreal-agent-tui -provider openai -model gpt-6.1-sol -theme catppuccin-dark\n\nSessions: $XDG_STATE_HOME/unreal-agent/sessions (default ~/.local/state/unreal-agent/sessions)\n\nCodex login: codex -c 'cli_auth_credentials_store=\"file\"' login\nAPI key: UNREAL_HARNESS_LLM_API_KEY\n",
+	fmt.Fprintf(&help, "\n%s\n  unreal-agent-tui\n  unreal-agent-tui -provider openai-codex\n  unreal-agent-tui -provider home-llama\n  unreal-agent-tui -provider openai -model gpt-6.1-sol -theme catppuccin-dark\n\nSessions: $XDG_STATE_HOME/unreal-agent/sessions (default ~/.local/state/unreal-agent/sessions)\n\nCodex login: codex -c 'cli_auth_credentials_store=\"file\"' login\nAPI key: UNREAL_HARNESS_LLM_API_KEY\n",
 		heading.Render("Examples"))
 	_, _ = io.WriteString(writer, help.String())
 }

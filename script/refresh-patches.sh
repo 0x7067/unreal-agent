@@ -38,6 +38,8 @@ bucket_names=(
 	0005-build-integration
 	0006-agent-skills
 	0007-fork-maintenance
+	0008-provider-catalogs
+	0009-acp-server
 )
 bucket_paths=(
 	"tools/formal LAWS.bend PROOF.bend"
@@ -47,6 +49,8 @@ bucket_paths=(
 	"Makefile .goreleaser.yaml .github .golangci.yml .gitattributes .dockerignore Dockerfile .gitignore cmd/unreal-agent-runner"
 	".claude/skills/verify-unreal-agent-tui"
 	"script"
+	"LICENSE cmd/internal/agentrunner/providers_test.go cmd/internal/providers/providers.go cmd/internal/providers/providers_test.go cmd/internal/providers/opencodego_test.go harness/settings/default_settings.json harness/settings/settings_test.go harness/llm/clients/homellama harness/llm/clients/openai harness/llm/clients/opencodego harness/llm/clients/openrouter harness/llm/responsesapi/adapter.go"
+	"cmd/internal/acpcli harness/llm/stream.go harness/llm/stream_test.go harness/llm/responsesapi/stream.go harness/llm/responsesapi/stream_delta_test.go harness/llm/messagesapi/stream.go harness/llm/messagesapi/exchange.go harness/llm/messagesapi/block_content_builder.go harness/llm/messagesapi/stream_delta_test.go"
 )
 
 message_for() {
@@ -85,6 +89,16 @@ message_for() {
 		printf '%s\n\n%s\n' \
 			"maintenance: add upstream patch series tooling" \
 			"Pins the upstream base and adds the scripts that refresh, verify and rebase the fork delta. Applying the series reproduces the fork tree; CI enforces that invariant."
+		;;
+	0008-provider-catalogs)
+		printf '%s\n\n%s\n' \
+			"providers: refresh model catalogs and prompt caching" \
+			"Adds OpenCode Go and local Qwen, and ports the applicable Mainplane model catalog and cache settings."
+		;;
+	0009-acp-server)
+		printf '%s\n\n%s\n' \
+			"acp: add ACP v1 JSON-RPC server subcommand" \
+			"Adds the Agent Client Protocol (ACP) v1 stdio server under cmd/internal/acpcli and exposes it via unreal-agent-runner acp."
 		;;
 	*) die "no commit message for bucket $1" ;;
 	esac

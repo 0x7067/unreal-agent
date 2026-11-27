@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/unreallabsai/unreal-agent/harness/llm"
 	"github.com/unreallabsai/unreal-agent/harness/primitives"
 )
 
@@ -82,7 +83,7 @@ func (adapter *adapter) exchangeAttempt(ctx context.Context, request primitives.
 			if streaming {
 				payload := bytes.TrimSpace(primitives.SSEData(output.Data))
 				if len(payload) != 0 && !bytes.Equal(payload, []byte("[DONE]")) {
-					parseErr = state.observe(payload)
+					parseErr = state.observeWithContext(ctx, payload)
 				}
 			} else if len(result.body)+len(output.Data) > 1<<20 {
 				parseErr = errors.New("responses API error response exceeds 1 MiB")
@@ -143,11 +144,16 @@ type responseState struct {
 }
 
 func (state *responseState) observe(data []byte) error {
+	return state.observeWithContext(context.Background(), data)
+}
+
+func (state *responseState) observeWithContext(ctx context.Context, data []byte) error {
 	if state.terminal || state.err != nil {
 		return state.err
 	}
 	var event struct {
 		Type        string         `json:"type"`
+		Delta       string         `json:"delta"`
 		Response    jsontext.Value `json:"response"`
 		Item        jsontext.Value `json:"item"`
 		OutputIndex *int           `json:"output_index"`
@@ -163,6 +169,12 @@ func (state *responseState) observe(data []byte) error {
 	}
 	if err := json.Unmarshal(data, &event); err != nil {
 		return fmt.Errorf("invalid Responses stream event JSON: %w", err)
+	}
+	switch event.Type {
+	case "response.output_text.delta":
+		llm.EmitStreamDelta(ctx, llm.StreamDelta{Kind: llm.StreamDeltaText, Text: event.Delta})
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		llm.EmitStreamDelta(ctx, llm.StreamDelta{Kind: llm.StreamDeltaReasoning, Text: event.Delta})
 	}
 	if event.Type == "response.completed" || event.Type == "response.failed" || event.Type == "response.incomplete" {
 		state.terminal = true

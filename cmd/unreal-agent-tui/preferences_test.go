@@ -35,7 +35,7 @@ func TestAcceptedStartupChoiceIsRemembered(t *testing.T) {
 		updated, _ := dialog.Update(tea.KeyPressMsg(key))
 		dialog = updated.(subscriptionDialog)
 	}
-	if !dialog.accepted || dialog.opts.model != "gpt-6-astra" || dialog.opts.effort != "low" {
+	if !dialog.accepted || dialog.opts.model != "gpt-6.2-astra" || dialog.opts.effort != "low" {
 		t.Fatalf("accepted dialog choice = %+v", dialog)
 	}
 	if err := saveStartupPreferences(path, startupPreferences{
@@ -52,7 +52,7 @@ func TestAcceptedStartupChoiceIsRemembered(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, showDialog := startupSelection(defaults, preferences)
-	if showDialog || second.provider != "openai-codex" || second.model != "gpt-6-astra" || second.effort != "low" {
+	if showDialog || second.provider != "openai-codex" || second.model != "gpt-6.2-astra" || second.effort != "low" {
 		t.Fatalf("second launch = %+v, show dialog = %t", second, showDialog)
 	}
 	info, err := os.Stat(path)

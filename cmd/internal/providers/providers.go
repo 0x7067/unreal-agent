@@ -8,9 +8,11 @@ import (
 	"github.com/unreallabsai/unreal-agent/harness/llm"
 	"github.com/unreallabsai/unreal-agent/harness/llm/clients/anthropic"
 	"github.com/unreallabsai/unreal-agent/harness/llm/clients/fireworks"
+	"github.com/unreallabsai/unreal-agent/harness/llm/clients/homellama"
 	"github.com/unreallabsai/unreal-agent/harness/llm/clients/ollama"
 	"github.com/unreallabsai/unreal-agent/harness/llm/clients/openai"
 	"github.com/unreallabsai/unreal-agent/harness/llm/clients/openaicodex"
+	"github.com/unreallabsai/unreal-agent/harness/llm/clients/opencodego"
 	"github.com/unreallabsai/unreal-agent/harness/llm/clients/openrouter"
 	"github.com/unreallabsai/unreal-agent/harness/llm/messagesapi"
 )
@@ -56,7 +58,7 @@ func Default() []Provider {
 		},
 		{
 			Name:              "openai",
-			BaseURL:           "https://api.openai.com/v1",
+			BaseURL:           openai.BaseURL,
 			DefaultModel:      "gpt-6-astra",
 			APIKeyEnvironment: "OPENAI_API_KEY",
 			NewClient: func(apiKey, baseURL string, maxAttempts int, _ func(string) string) (Client, error) {
@@ -74,6 +76,24 @@ func Default() []Provider {
 				}
 				config.BaseURL, config.MaxAttempts = baseURL, &maxAttempts
 				return openaicodex.NewClient(config)
+			},
+		},
+		{
+			Name:              "home-llama",
+			BaseURL:           homellama.BaseURL,
+			DefaultModel:      homellama.DefaultModel,
+			APIKeyEnvironment: "HOME_VLLM_API_KEY",
+			NewClient: func(apiKey, baseURL string, maxAttempts int, _ func(string) string) (Client, error) {
+				return homellama.NewClient(apiKey, baseURL, maxAttempts)
+			},
+		},
+		{
+			Name:              "opencode-go",
+			BaseURL:           opencodego.BaseURL,
+			DefaultModel:      "gpt-6-luna",
+			APIKeyEnvironment: "OPENCODE_API_KEY",
+			NewClient: func(apiKey, baseURL string, maxAttempts int, _ func(string) string) (Client, error) {
+				return opencodego.NewClient(opencodego.Config{APIKey: apiKey, BaseURL: baseURL, MaxAttempts: &maxAttempts})
 			},
 		},
 		{
@@ -101,6 +121,9 @@ func Default() []Provider {
 				cacheTTL := messagesapi.CacheTTL(getenv("ANTHROPIC_CACHE_TTL"))
 				if !cacheTTL.Valid() {
 					return nil, fmt.Errorf("ANTHROPIC_CACHE_TTL must be 5m or 1h, got %q", cacheTTL)
+				}
+				if cacheTTL == "" {
+					cacheTTL = messagesapi.CacheTTL1h
 				}
 				var fallback *bool
 				if value := getenv("ANTHROPIC_FALLBACK"); value != "" {

@@ -95,7 +95,7 @@ func (adapter *adapter) exchangeAttempt(ctx context.Context, request primitives.
 			if streaming {
 				data := bytes.TrimSpace(primitives.SSEData(output.Data))
 				if len(data) != 0 {
-					parseErr = state.observe(data)
+					parseErr = state.observeWithContext(ctx, data)
 				}
 				if state.terminal || state.apiError != nil || parseErr != nil {
 					// Drain the primitive's terminal event before returning or retrying.

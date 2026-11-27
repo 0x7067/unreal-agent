@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 
@@ -8,6 +9,8 @@ import (
 	"github.com/unreallabsai/unreal-agent/harness/llm/responsesapi"
 	"github.com/unreallabsai/unreal-agent/harness/primitives"
 )
+
+const BaseURL = "https://api.openai.com/v1"
 
 type Config struct {
 	APIKey      string
@@ -35,6 +38,10 @@ func NewClient(config Config) (*Client, error) {
 	}
 
 	remote := primitives.NewRemoteClient()
+	var modelExtensions func(string) map[string]jsontext.Value
+	if baseURL == BaseURL {
+		modelExtensions = promptCacheOptions
+	}
 	adapter, err := responsesapi.NewAdapter(remote, responsesapi.Config{
 		Endpoint: baseURL + "/responses",
 		Headers: map[string][]string{
@@ -44,12 +51,20 @@ func NewClient(config Config) (*Client, error) {
 		Trace:             config.Trace,
 		MaxAttempts:       config.MaxAttempts,
 		CacheKeyPlacement: responsesapi.CacheKeyPlacement{UsePromptCacheKeyField: true},
+		ModelExtensions:   modelExtensions,
 	})
 	if err != nil {
 		_ = remote.Close()
 		return nil, err
 	}
 	return &Client{Adapter: adapter, remote: remote}, nil
+}
+
+func promptCacheOptions(model string) map[string]jsontext.Value {
+	if model != "gpt-5.6" && !strings.HasPrefix(model, "gpt-5.6-") && !strings.HasPrefix(model, "gpt-6-") && !strings.HasPrefix(model, "gpt-6.") {
+		return nil
+	}
+	return map[string]jsontext.Value{"prompt_cache_options": jsontext.Value(`{"mode":"implicit","ttl":"30m"}`)}
 }
 
 func (client *Client) Close() error {

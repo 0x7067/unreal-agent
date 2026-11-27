@@ -2,11 +2,14 @@ package messagesapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/unreallabsai/unreal-agent/harness/llm"
 )
 
 type streamingState struct {
@@ -17,6 +20,10 @@ type streamingState struct {
 }
 
 func (state *streamingState) observe(data []byte) error {
+	return state.observeWithContext(context.Background(), data)
+}
+
+func (state *streamingState) observeWithContext(ctx context.Context, data []byte) error {
 	if state.terminal {
 		return nil
 	}
@@ -73,7 +80,9 @@ func (state *streamingState) observe(data []byte) error {
 		}
 		switch event.Type {
 		case "content_block_delta":
-			if err := block.handleDelta(event.Delta); err != nil {
+			if err := block.handleDeltaWithObserver(event.Delta, func(delta llm.StreamDelta) {
+				llm.EmitStreamDelta(ctx, delta)
+			}); err != nil {
 				return fmt.Errorf("content block %d: %w", *event.Index, err)
 			}
 		case "content_block_stop":
