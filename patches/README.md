@@ -34,6 +34,8 @@ fails loudly instead of drifting.
 | `0005-build-integration.patch` | runner `main.go` dispatch (7 lines), Makefile, goreleaser, CI, Dockerfile, lint config | Small integration surface |
 | `0006-agent-skills.patch` | `.claude/skills/verify-unreal-agent-tui/**` | Verification scripts for the TUI |
 | `0007-fork-maintenance.patch` | `script/**` | This tooling |
+| `0008-provider-catalogs.patch` | Provider registry, shared model settings and inference clients | OpenCode Go, local Qwen, and prompt-cache configuration |
+| `0009-acp-server.patch` | `cmd/internal/acpcli/**`, streaming observer hooks in `harness/llm/**` | Additive ACP v1 JSON-RPC 2.0 server over stdio with live delta streaming, MCP bridging, and DAG plans |
 
 Order matters only where code depends on code: review and formal apply before the TUI
 and the build integration that import them.

@@ -1,4 +1,4 @@
-From 22bb5a73a0fc9ad57d341d42985d5637d8061069 Mon Sep 17 00:00:00 2001
+From f89ef92105a9c922506394936733e295c2db3507 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] formal: add Bend models, source-linked contracts, and proof
@@ -32,7 +32,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  .../skip-latest-overlay.cfg                   |     8 +
  .../skip-status-commit.cfg                    |     8 +
  .../skip-terminal-guard.cfg                   |     8 +
- tools/formal/models/coverage.json             |   365 +
+ tools/formal/models/coverage.json             |   389 +
  tools/formal/models/handoff/.gitignore        |     2 +
  tools/formal/models/handoff/bend/LAWS.bend    |   178 +
  tools/formal/models/handoff/bend/PROOF.bend   |   499 +
@@ -139,7 +139,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  tools/formal/test_scope.py                    |    57 +
  tools/formal/test_verify.py                   |    73 +
  tools/formal/verify.py                        |    79 +
- 133 files changed, 86461 insertions(+)
+ 133 files changed, 86485 insertions(+)
  create mode 100644 LAWS.bend
  create mode 100644 PROOF.bend
  create mode 100644 tools/formal/apienums/check.py
@@ -7335,10 +7335,10 @@ index 0000000..c16c7be
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coverage.json b/tools/formal/models/coverage.json
 new file mode 100644
-index 0000000..9e142ad
+index 0000000..dcf5fcd
 --- /dev/null
 +++ b/tools/formal/models/coverage.json
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,389 @@
 +{
 +  "schema": 1,
 +  "implementation_proven": false,
@@ -7402,16 +7402,28 @@ index 0000000..9e142ad
 +    }
 +  },
 +  "packages": {
++    "cmd/internal/acpcli": {
++      "status": "unproved",
++      "models": [],
++      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
++      "source_sha256": "2864f764610665f6008ccd41753a333a7a3704ed2ebcca2a99af11223c9c3c6e"
++    },
 +    "cmd/internal/agentrunner": {
 +      "status": "unproved",
 +      "models": [],
 +      "source_sha256": "a3e0f5de797443a6f066d3de80bfcdeefae87e2f5cccdc8229732525c0d10945",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
++    "cmd/internal/dag": {
++      "status": "unproved",
++      "models": [],
++      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
++      "source_sha256": "2d7b8f7a134eac7a02d80a6c7f94516d0fa54ad432171acdab6decc186061cff"
++    },
 +    "cmd/internal/providers": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "704ce087ecbe352d91ab87c12a83998523a8657c333fd80ec7b4d9b16990a5fe",
++      "source_sha256": "5bb574e5c5cad7752883995249c6e547711639791253f8410f2e589163c6a2ce",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "cmd/internal/review/agent": {
@@ -7419,7 +7431,7 @@ index 0000000..9e142ad
 +      "models": [
 +        "tools/formal/models/review/LAWS.bend"
 +      ],
-+      "source_sha256": "94c4e20067ed87ee3d34ee04b55307d0d3a49e468b9ea19f8e756f29fa3cfda9",
++      "source_sha256": "b91eb51f029ed0989669beb7f22b67f60ca723c52682ff07dee6039cd71fb4e4",
 +      "gap": "No Bend proof that this Go implementation refines the model; scope is partial. Tests, where present, are not equivalence proofs."
 +    },
 +    "cmd/internal/review/core": {
@@ -7477,13 +7489,13 @@ index 0000000..9e142ad
 +    "cmd/unreal-agent-runner": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "402c350a6bd089f92ac50747a96f7b14c391974a95fffa630303d8b5e106a229",
++      "source_sha256": "8c38e803377a9bbb03db114d53d037eeea99c1a3d4af74721b375c72eae23df9",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "cmd/unreal-agent-tui": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "a42ef6da5cb0a304d0c2c079ec9cd3b21e5ebfedd2b48fde30651bfa6a952c67",
++      "source_sha256": "7d5e06b6eb16e9ca0ffee6bb1541d3bf3aec948a01544aeac0884c3b31ca152d",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "cmd/unreal-agent-tui/internal/filesearch": {
@@ -7538,7 +7550,7 @@ index 0000000..9e142ad
 +      "models": [
 +        "tools/formal/models/implementation/enums/LAWS.bend"
 +      ],
-+      "source_sha256": "d9ff1520cd45d1d524002295ba78ec1ed0572dfca911e85f2c16473f4f01d233",
++      "source_sha256": "4f3b8b90f2a4dc159b4cbba721c9b6edba26c0f34defd59556ab43d41a7646b4",
 +      "gap": "Selected predicate bodies have source-linked contracts under a trusted restricted Go frontend. Remaining bodies, initialization, Go/compiler/runtime and environment refinement are unproved; no whole-package proof."
 +    },
 +    "harness/llm/clients/anthropic": {
@@ -7553,6 +7565,12 @@ index 0000000..9e142ad
 +      "source_sha256": "7098a2728dfda2919b62d1ce2dfffa974d6da4f59b178b29f2aedf11d181d109",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
++    "harness/llm/clients/homellama": {
++      "status": "unproved",
++      "models": [],
++      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
++      "source_sha256": "15f61bf467c2230c271bffd6b8a846e1f70c002ccab6061f326143509b99fb18"
++    },
 +    "harness/llm/clients/ollama": {
 +      "status": "unproved",
 +      "models": [],
@@ -7562,7 +7580,7 @@ index 0000000..9e142ad
 +    "harness/llm/clients/openai": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "d1f36f87a0cafe6c9d2043a611e3e306099fdd61ed59b4d05c3cfab6f8cd5d03",
++      "source_sha256": "62db0ffed7be7982873e65161ca99d57845c6d98b2415d62938a9498671f2159",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "harness/llm/clients/openaicodex": {
@@ -7571,22 +7589,28 @@ index 0000000..9e142ad
 +      "source_sha256": "a858e4790cc6bb44c7355cad35f86cd2c2a27c0ed289e463e9598f9f103db7cf",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
++    "harness/llm/clients/opencodego": {
++      "status": "unproved",
++      "models": [],
++      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
++      "source_sha256": "c023a08d9e97b7f4b59972dc6d749ef299515799e8f87a9e176a15eb6f81b255"
++    },
 +    "harness/llm/clients/openrouter": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "5245d7cbd1b262f9aeb2c7d09f446e5bfec47390ef5deb559996440e0c099ceb",
++      "source_sha256": "66a69c489cba494b732f5b651869773f082d1c53a8a955330c3653b03de067e5",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "harness/llm/messagesapi": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "d9810b714c2787e971666dab9da3e25755c0a6de3f5fce98edd2e10d2aa81502",
++      "source_sha256": "f39fa664f71c625e2736b7fb26e6d12672f286c40f6b16bf78fe1d26bea50b70",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "harness/llm/responsesapi": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "78eff5e34f92a95f474c0599d6eb5033e46bf8e7c6ef62460a03a718cac6e4aa",
++      "source_sha256": "31a7245bd741990ecf486d6dc43594b34eaf5d9ba6daa0dcedb33ebdb49c9ecb",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "harness/operation": {

@@ -1,4 +1,4 @@
-From ea37e16842e2d9442da82487fbad4b7426dca0fc Mon Sep 17 00:00:00 2001
+From ccaa6fd8d34d7cdb729614e9f889a1f78d79aff4 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] dag: add async-first DAG task decomposition engine

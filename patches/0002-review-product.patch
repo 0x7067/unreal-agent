@@ -1,4 +1,4 @@
-From b37f62b7d24f2e00f49d529aa2ad837cfa3dcaf0 Mon Sep 17 00:00:00 2001
+From 8d341dbc5b1ebf7efe718d272f5390caac20dd43 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] review: add the automated code review pipeline
@@ -14,7 +14,7 @@ Adds the review command (diff acquisition, planning, focused/planned strategies,
  .../scripts/sample-findings.sh                |  58 ++
  cmd/internal/providers/selection.go           |  45 +
  cmd/internal/providers/selection_test.go      |  90 ++
- cmd/internal/review/agent/agent.go            | 403 +++++++++
+ cmd/internal/review/agent/agent.go            | 390 ++++++++
  cmd/internal/review/agent/agent_test.go       | 488 ++++++++++
  cmd/internal/review/agent/bash_boundary.go    | 225 +++++
  .../review/agent/bash_boundary_test.go        | 244 +++++
@@ -81,7 +81,7 @@ Adds the review command (diff acquisition, planning, focused/planned strategies,
  tools/review-canary/canary.sh                 | 756 ++++++++++++++++
  tools/review-canary/openrouter-stub.py        |  54 ++
  tools/review-canary/testdata/findings.jsonl   |   4 +
- 76 files changed, 16956 insertions(+)
+ 76 files changed, 16943 insertions(+)
  create mode 100755 .claude/skills/verify-unreal-review/scripts/cleanup.sh
  create mode 100755 .claude/skills/verify-unreal-review/scripts/cli.sh
  create mode 100755 .claude/skills/verify-unreal-review/scripts/doctor.sh
@@ -713,16 +713,15 @@ index 0000000..5ca8325
 +}
 diff --git a/cmd/internal/review/agent/agent.go b/cmd/internal/review/agent/agent.go
 new file mode 100644
-index 0000000..88b486a
+index 0000000..c267eab
 --- /dev/null
 +++ b/cmd/internal/review/agent/agent.go
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,390 @@
 +package agent
 +
 +import (
 +	"context"
 +	"encoding/json"
-+	"encoding/json/jsontext"
 +	"errors"
 +	"fmt"
 +	"io"
@@ -740,9 +739,9 @@ index 0000000..88b486a
 +	"github.com/unreallabsai/unreal-agent/harness/coordinator"
 +	"github.com/unreallabsai/unreal-agent/harness/inbox"
 +	"github.com/unreallabsai/unreal-agent/harness/llm"
++	"github.com/unreallabsai/unreal-agent/harness/llm/clients/openrouter"
 +	"github.com/unreallabsai/unreal-agent/harness/llm/responsesapi"
 +	"github.com/unreallabsai/unreal-agent/harness/operation"
-+	"github.com/unreallabsai/unreal-agent/harness/primitives"
 +	"github.com/unreallabsai/unreal-agent/harness/session"
 +	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
 +	"github.com/unreallabsai/unreal-agent/harness/sessionstore/localfile"
@@ -899,23 +898,11 @@ index 0000000..88b486a
 +}
 +
 +func newLoopbackModelAdapter(apiKey, base string) (llm.Adapter, func() error, error) {
-+	baseURL := strings.TrimRight(strings.TrimSpace(base), "/")
-+	remote := primitives.NewRemoteClientWithHTTPClient(LoopbackHTTPClient())
-+	adapter, err := responsesapi.NewAdapter(remote, responsesapi.Config{
-+		Endpoint: baseURL + "/responses",
-+		Headers: map[string][]string{
-+			"Authorization": {"Bearer " + apiKey},
-+			"Content-Type":  {"application/json"},
-+		},
-+		CacheKeyPlacement: responsesapi.CacheKeyPlacement{Header: "x-session-id"},
-+		Extensions: map[string]jsontext.Value{
-+			"cache_control": jsontext.Value(`{"type":"ephemeral","ttl":"1h"}`),
-+		},
-+	})
++	client, err := openrouter.NewClient(openrouter.Config{APIKey: apiKey, BaseURL: base, HTTPClient: LoopbackHTTPClient()})
 +	if err != nil {
-+		return nil, nil, errors.Join(err, remote.Close())
++		return nil, nil, err
 +	}
-+	return adapter, remote.Close, nil
++	return client, client.Close, nil
 +}
 +
 +func (h Harness) run(ctx context.Context, adapter llm.Adapter, req review.AgentRequest) (review.AgentResult, error) {

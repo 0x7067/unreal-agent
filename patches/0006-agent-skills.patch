@@ -1,4 +1,4 @@
-From 28fa432348d9199c1e9ca5375b55d0c48879a274 Mon Sep 17 00:00:00 2001
+From 0d9ec9207a267d09fa8ad4cd47c940b9a39ca208 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] agent skills: add TUI verification scripts
