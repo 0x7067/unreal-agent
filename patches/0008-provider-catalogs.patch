@@ -1,4 +1,4 @@
-From ec8194f10783d2e8bb86aef5ce08691c542fc973 Mon Sep 17 00:00:00 2001
+From b8fee7c1aef6acf5af0b24c10a2f5faea90ac965 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] providers: refresh model catalogs and prompt caching

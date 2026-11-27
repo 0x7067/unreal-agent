@@ -1,4 +1,4 @@
-From 94970dc2ae87e974fafcc9fad16b437320eb45ad Mon Sep 17 00:00:00 2001
+From 7d7b32d843d9aaf8129f9b44f88ac354a9839e5e Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] acp: add ACP v1 JSON-RPC server subcommand

@@ -1,15 +1,15 @@
-From d4e679a66669aff47def94839c2e7f5639d620e1 Mon Sep 17 00:00:00 2001
+From 2e60f53c4aecb55e1b3b706207d43973c5c17296 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] maintenance: add upstream patch series tooling
 
 Pins the upstream base and adds the scripts that refresh, verify and rebase the fork delta. Applying the series reproduces the fork tree; CI enforces that invariant.
 ---
- script/refresh-patches.sh | 163 ++++++++++++++++++++++++++++++++++++++
- script/sync-upstream.sh   | 115 +++++++++++++++++++++++++++
+ script/refresh-patches.sh | 170 ++++++++++++++++++++++++++++++++++++++
+ script/sync-upstream.sh   | 115 ++++++++++++++++++++++++++
  script/upstream-pin       |   1 +
  script/verify-upstream.sh |  88 ++++++++++++++++++++
- 4 files changed, 367 insertions(+)
+ 4 files changed, 374 insertions(+)
  create mode 100755 script/refresh-patches.sh
  create mode 100755 script/sync-upstream.sh
  create mode 100644 script/upstream-pin
@@ -17,10 +17,10 @@ Pins the upstream base and adds the scripts that refresh, verify and rebase the 
 
 diff --git a/script/refresh-patches.sh b/script/refresh-patches.sh
 new file mode 100755
-index 0000000..0af3715
+index 0000000..57d157a
 --- /dev/null
 +++ b/script/refresh-patches.sh
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,170 @@
 +#!/usr/bin/env bash
 +# Regenerate patches/ from the fork tree.
 +#
@@ -63,6 +63,7 @@ index 0000000..0af3715
 +	0007-fork-maintenance
 +	0008-provider-catalogs
 +	0009-acp-server
++	0010-bb-plugin
 +)
 +bucket_paths=(
 +	"tools/formal LAWS.bend PROOF.bend"
@@ -74,6 +75,7 @@ index 0000000..0af3715
 +	"script"
 +	"LICENSE cmd/internal/agentrunner/providers_test.go cmd/internal/providers/providers.go cmd/internal/providers/providers_test.go cmd/internal/providers/opencodego_test.go harness/settings/default_settings.json harness/settings/settings_test.go harness/llm/clients/homellama harness/llm/clients/openai harness/llm/clients/opencodego harness/llm/clients/openrouter harness/llm/responsesapi/adapter.go"
 +	"cmd/internal/acpcli harness/llm/stream.go harness/llm/stream_test.go harness/llm/responsesapi/stream.go harness/llm/responsesapi/stream_delta_test.go harness/llm/messagesapi/stream.go harness/llm/messagesapi/exchange.go harness/llm/messagesapi/block_content_builder.go harness/llm/messagesapi/stream_delta_test.go"
++	"bb-plugin"
 +)
 +
 +message_for() {
@@ -122,6 +124,11 @@ index 0000000..0af3715
 +		printf '%s\n\n%s\n' \
 +			"acp: add ACP v1 JSON-RPC server subcommand" \
 +			"Adds the Agent Client Protocol (ACP) v1 stdio server under cmd/internal/acpcli and exposes it via unreal-agent-runner acp."
++		;;
++	0010-bb-plugin)
++		printf '%s\n\n%s\n' \
++			"bb-plugin: add BB provider plugin with Unreal Labs icon" \
++			"Adds a self-contained BB ACP provider plugin in bb-plugin/ registering acp-unreal-agent with the monochrome Unreal Labs SVG icon."
 +		;;
 +	*) die "no commit message for bucket $1" ;;
 +	esac

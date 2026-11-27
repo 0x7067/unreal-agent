@@ -1,4 +1,4 @@
-From 7a9fe06d8cd4fbf64e2a4975049f41435c2c61c5 Mon Sep 17 00:00:00 2001
+From 81e3c28ac54b9f20fa694be5d0e749a22dd93e6b Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] build: integrate the review command and fork release
@@ -11,14 +11,14 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  .github/workflows/ci.yml          |  79 +++++++++++++++++++++++
  .github/workflows/release.yml     |  22 +++++--
  .github/workflows/review.yml      | 104 ++++++++++++++++++++++++++++++
- .gitignore                        |   1 +
+ .gitignore                        |   4 ++
  .golangci.yml                     |  36 +++++++++++
  .goreleaser.yaml                  |  27 +++++++-
  Dockerfile                        |   1 +
  Makefile                          |  88 ++++++++++++++++++++++++-
  cmd/unreal-agent-runner/README.md |  60 ++++++++++++++++-
  cmd/unreal-agent-runner/main.go   |  11 ++++
- 13 files changed, 438 insertions(+), 10 deletions(-)
+ 13 files changed, 441 insertions(+), 10 deletions(-)
  create mode 100644 .gitattributes
  create mode 100644 .github/CODEOWNERS
  create mode 100644 .github/workflows/review.yml
@@ -323,14 +323,17 @@ index 0000000..d048bd6
 +        run: |
 +          "$RUNNER_TEMP/bin/unreal-agent-runner" review render github --pr "$PULL_REQUEST" "$RUNNER_TEMP/findings/findings.jsonl"
 diff --git a/.gitignore b/.gitignore
-index 3d596c6..f1aba15 100644
+index 3d596c6..c698896 100644
 --- a/.gitignore
 +++ b/.gitignore
-@@ -17,3 +17,4 @@ __pycache__/
+@@ -17,3 +17,7 @@ __pycache__/
  .venv/
  .ruff_cache/
  .DS_Store
 +/.fix-work/
++/bb-plugin/node_modules/
++/bb-plugin/dist/
++/bb-plugin/package-lock.json
 diff --git a/.golangci.yml b/.golangci.yml
 new file mode 100644
 index 0000000..465b36c
