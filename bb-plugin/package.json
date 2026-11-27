@@ -1,0 +1,37 @@
+{
+  "name": "bb-plugin-unreal-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Run BB threads with Unreal Agent (ACP) and the Unreal Labs icon.",
+  "engines": {
+    "bb": ">=0.50",
+    "bbPluginSdk": ">=0.6.0"
+  },
+  "bb": {
+    "name": "Unreal Agent",
+    "description": "Run BB threads with Unreal Agent (ACP) and the Unreal Labs icon.",
+    "branding": {
+      "icon": "./icons/unreal-labs.svg"
+    },
+    "server": "./server.ts",
+    "host": "./host.ts",
+    "experimental_providers": [
+      {
+        "kind": "agent",
+        "id": "acp-unreal-agent",
+        "displayName": "Unreal Agent"
+      }
+    ]
+  },
+  "keywords": [
+    "bb-plugin"
+  ],
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.157"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

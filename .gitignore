@@ -18,3 +18,6 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 /.fix-work/
+/bb-plugin/node_modules/
+/bb-plugin/dist/
+/bb-plugin/package-lock.json

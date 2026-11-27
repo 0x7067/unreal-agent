@@ -40,6 +40,7 @@ bucket_names=(
 	0007-fork-maintenance
 	0008-provider-catalogs
 	0009-acp-server
+	0010-bb-plugin
 )
 bucket_paths=(
 	"tools/formal LAWS.bend PROOF.bend"
@@ -51,6 +52,7 @@ bucket_paths=(
 	"script"
 	"LICENSE cmd/internal/agentrunner/providers_test.go cmd/internal/providers/providers.go cmd/internal/providers/providers_test.go cmd/internal/providers/opencodego_test.go harness/settings/default_settings.json harness/settings/settings_test.go harness/llm/clients/homellama harness/llm/clients/openai harness/llm/clients/opencodego harness/llm/clients/openrouter harness/llm/responsesapi/adapter.go"
 	"cmd/internal/acpcli harness/llm/stream.go harness/llm/stream_test.go harness/llm/responsesapi/stream.go harness/llm/responsesapi/stream_delta_test.go harness/llm/messagesapi/stream.go harness/llm/messagesapi/exchange.go harness/llm/messagesapi/block_content_builder.go harness/llm/messagesapi/stream_delta_test.go"
+	"bb-plugin"
 )
 
 message_for() {
@@ -99,6 +101,11 @@ message_for() {
 		printf '%s\n\n%s\n' \
 			"acp: add ACP v1 JSON-RPC server subcommand" \
 			"Adds the Agent Client Protocol (ACP) v1 stdio server under cmd/internal/acpcli and exposes it via unreal-agent-runner acp."
+		;;
+	0010-bb-plugin)
+		printf '%s\n\n%s\n' \
+			"bb-plugin: add BB provider plugin with Unreal Labs icon" \
+			"Adds a self-contained BB ACP provider plugin in bb-plugin/ registering acp-unreal-agent with the monochrome Unreal Labs SVG icon."
 		;;
 	*) die "no commit message for bucket $1" ;;
 	esac
