@@ -1,9 +1,10 @@
-From 7d7b32d843d9aaf8129f9b44f88ac354a9839e5e Mon Sep 17 00:00:00 2001
+From 5d4f23a92cdd1f669c1ef102a97c3dbbbeb0bfe4 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] acp: add ACP v1 JSON-RPC server subcommand
 
 Adds the Agent Client Protocol (ACP) v1 stdio server under cmd/internal/acpcli and exposes it via unreal-agent-runner acp.
+
 ---
  cmd/internal/acpcli/acp_test.go               | 1023 +++++++++++
  cmd/internal/acpcli/bridge.go                 |  871 +++++++++
@@ -16,13 +17,17 @@ Adds the Agent Client Protocol (ACP) v1 stdio server under cmd/internal/acpcli a
  cmd/internal/acpcli/server.go                 | 1594 +++++++++++++++++
  .../llm/messagesapi/block_content_builder.go  |   11 +
  harness/llm/messagesapi/exchange.go           |    2 +-
- harness/llm/messagesapi/stream.go             |   11 +-
+ harness/llm/messagesapi/fallback_test.go      |    3 +-
+ harness/llm/messagesapi/stream.go             |    9 +-
  harness/llm/messagesapi/stream_delta_test.go  |   67 +
- harness/llm/responsesapi/stream.go            |   14 +-
+ harness/llm/messagesapi/stream_test.go        |    9 +-
+ harness/llm/responsesapi/stream.go            |   12 +-
  harness/llm/responsesapi/stream_delta_test.go |   48 +
+ harness/llm/responsesapi/stream_items_test.go |    9 +-
+ harness/llm/responsesapi/stream_test.go       |   14 +-
  harness/llm/stream.go                         |   43 +
- harness/llm/stream_test.go                    |   28 +
- 17 files changed, 6927 insertions(+), 3 deletions(-)
+ harness/llm/stream_test.go                    |   96 +
+ 21 files changed, 7008 insertions(+), 21 deletions(-)
  create mode 100644 cmd/internal/acpcli/acp_test.go
  create mode 100644 cmd/internal/acpcli/bridge.go
  create mode 100644 cmd/internal/acpcli/catalog.go
@@ -6848,8 +6853,29 @@ index b0cd5ef..e58bd49 100644
  				}
  				if state.terminal || state.apiError != nil || parseErr != nil {
  					// Drain the primitive's terminal event before returning or retrying.
+diff --git a/harness/llm/messagesapi/fallback_test.go b/harness/llm/messagesapi/fallback_test.go
+index b90b079..ed9e40b 100644
+--- a/harness/llm/messagesapi/fallback_test.go
++++ b/harness/llm/messagesapi/fallback_test.go
+@@ -1,6 +1,7 @@
+ package messagesapi
+ 
+ import (
++	"context"
+ 	"encoding/json/jsontext"
+ 	"encoding/json/v2"
+ 	"fmt"
+@@ -204,7 +205,7 @@ func TestFallbackRejectsUnsupportedBlocks(t *testing.T) {
+ 			var state streamingState
+ 			observeEvents(t, &state, streamMessageStart)
+ 			event := fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":%s}`, block)
+-			if err := state.observe([]byte(event)); err == nil || !strings.Contains(err.Error(), "unsupported output block type") {
++			if err := state.observeWithContext(context.Background(), []byte(event)); err == nil || !strings.Contains(err.Error(), "unsupported output block type") {
+ 				t.Fatalf("streamed block = %s, error = %v", block, err)
+ 			}
+ 		})
 diff --git a/harness/llm/messagesapi/stream.go b/harness/llm/messagesapi/stream.go
-index cc5e4d0..9de8479 100644
+index cc5e4d0..4188916 100644
 --- a/harness/llm/messagesapi/stream.go
 +++ b/harness/llm/messagesapi/stream.go
 @@ -2,11 +2,14 @@ package messagesapi
@@ -6867,18 +6893,16 @@ index cc5e4d0..9de8479 100644
  )
  
  type streamingState struct {
-@@ -17,6 +20,10 @@ type streamingState struct {
+@@ -16,7 +19,7 @@ type streamingState struct {
+ 	apiError *APIError
  }
  
- func (state *streamingState) observe(data []byte) error {
-+	return state.observeWithContext(context.Background(), data)
-+}
-+
+-func (state *streamingState) observe(data []byte) error {
 +func (state *streamingState) observeWithContext(ctx context.Context, data []byte) error {
  	if state.terminal {
  		return nil
  	}
-@@ -73,7 +80,9 @@ func (state *streamingState) observe(data []byte) error {
+@@ -73,7 +76,9 @@ func (state *streamingState) observe(data []byte) error {
  		}
  		switch event.Type {
  		case "content_block_delta":
@@ -6962,8 +6986,56 @@ index 0000000..80470ac
 +		t.Fatalf("stream deltas = %#v, want %#v", got, want)
 +	}
 +}
+diff --git a/harness/llm/messagesapi/stream_test.go b/harness/llm/messagesapi/stream_test.go
+index b1597c1..d0b6c05 100644
+--- a/harness/llm/messagesapi/stream_test.go
++++ b/harness/llm/messagesapi/stream_test.go
+@@ -2,6 +2,7 @@ package messagesapi
+ 
+ import (
+ 	"bytes"
++	"context"
+ 	"crypto/sha256"
+ 	"errors"
+ 	"fmt"
+@@ -28,7 +29,7 @@ func liveStream(t *testing.T, name string) []byte {
+ func observeStream(state *streamingState, stream []byte) error {
+ 	for frame := range bytes.SplitSeq(stream, []byte("\n\n")) {
+ 		if data := bytes.TrimSpace(primitives.SSEData(frame)); len(data) != 0 {
+-			if err := state.observe(data); err != nil {
++			if err := state.observeWithContext(context.Background(), data); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -39,7 +40,7 @@ func observeStream(state *streamingState, stream []byte) error {
+ func observeEvents(t *testing.T, state *streamingState, events ...string) {
+ 	t.Helper()
+ 	for _, event := range events {
+-		if err := state.observe([]byte(event)); err != nil {
++		if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
+ 			t.Fatalf("%s: %v", event, err)
+ 		}
+ 	}
+@@ -305,7 +306,7 @@ func TestStreamRejectsInvalidTransitions(t *testing.T) {
+ 			var state streamingState
+ 			var err error
+ 			for _, event := range events {
+-				if err = state.observe([]byte(event)); err != nil {
++				if err = state.observeWithContext(context.Background(), []byte(event)); err != nil {
+ 					break
+ 				}
+ 			}
+@@ -333,7 +334,7 @@ func TestStreamRejectsFinalizedInvalidToolInput(t *testing.T) {
+ 		`{"type":"content_block_stop","index":0}`,
+ 		`{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}`,
+ 	)
+-	if err := state.observe([]byte(`{"type":"message_stop"}`)); err == nil {
++	if err := state.observeWithContext(context.Background(), []byte(`{"type":"message_stop"}`)); err == nil {
+ 		t.Fatal("accepted invalid finalized tool input")
+ 	}
+ }
 diff --git a/harness/llm/responsesapi/stream.go b/harness/llm/responsesapi/stream.go
-index 93f4951..45b9e85 100644
+index 93f4951..3bc8b34 100644
 --- a/harness/llm/responsesapi/stream.go
 +++ b/harness/llm/responsesapi/stream.go
 @@ -14,6 +14,7 @@ import (
@@ -6983,13 +7055,11 @@ index 93f4951..45b9e85 100644
  				}
  			} else if len(result.body)+len(output.Data) > 1<<20 {
  				parseErr = errors.New("responses API error response exceeds 1 MiB")
-@@ -143,11 +144,16 @@ type responseState struct {
+@@ -142,12 +143,13 @@ type responseState struct {
+ 	err      error
  }
  
- func (state *responseState) observe(data []byte) error {
-+	return state.observeWithContext(context.Background(), data)
-+}
-+
+-func (state *responseState) observe(data []byte) error {
 +func (state *responseState) observeWithContext(ctx context.Context, data []byte) error {
  	if state.terminal || state.err != nil {
  		return state.err
@@ -7000,7 +7070,7 @@ index 93f4951..45b9e85 100644
  		Response    jsontext.Value `json:"response"`
  		Item        jsontext.Value `json:"item"`
  		OutputIndex *int           `json:"output_index"`
-@@ -164,6 +170,12 @@ func (state *responseState) observe(data []byte) error {
+@@ -164,6 +166,12 @@ func (state *responseState) observe(data []byte) error {
  	if err := json.Unmarshal(data, &event); err != nil {
  		return fmt.Errorf("invalid Responses stream event JSON: %w", err)
  	}
@@ -7067,6 +7137,114 @@ index 0000000..50236de
 +		t.Fatalf("stream deltas = %#v, want %#v", got, want)
 +	}
 +}
+diff --git a/harness/llm/responsesapi/stream_items_test.go b/harness/llm/responsesapi/stream_items_test.go
+index 1dfbee1..fb5dc9b 100644
+--- a/harness/llm/responsesapi/stream_items_test.go
++++ b/harness/llm/responsesapi/stream_items_test.go
+@@ -1,6 +1,7 @@
+ package responsesapi
+ 
+ import (
++	"context"
+ 	"encoding/json/jsontext"
+ 	"encoding/json/v2"
+ 	"errors"
+@@ -25,7 +26,7 @@ func TestCollectedItemsFallback(t *testing.T) {
+ 				body  string
+ 			}{{2, fallbackCall}, {0, fallbackReasoning}, {1, fallbackMessage}, {1, fallbackMessage}} {
+ 				event := fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`, item.index, item.body)
+-				if err := state.observe([]byte(event)); err != nil {
++				if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
+ 					t.Fatal(err)
+ 				}
+ 			}
+@@ -34,7 +35,7 @@ func TestCollectedItemsFallback(t *testing.T) {
+ 			}
+ 			const usage = `{"input_tokens":12,"output_tokens":8,"cost":0.25,"vendor_usage":{"tokens":20}}`
+ 			terminal := `{"id":"r","status":"completed","vendor":"preserved","usage":` + usage + output + `}`
+-			if err := state.observe([]byte(`{"type":"response.completed","response":` + terminal + `}`)); err != nil {
++			if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+terminal+`}`)); err != nil {
+ 				t.Fatal(err)
+ 			}
+ 			body, err := state.unwrap()
+@@ -94,11 +95,11 @@ func TestCollectedItemsPreserveTerminalStatus(t *testing.T) {
+ 		{"failed", `,"error":{"code":"server_error","message":"failed"}`, "", true},
+ 	} {
+ 		var state responseState
+-		if err := state.observe([]byte(`{"type":"response.output_item.done","output_index":0,"item":` + fallbackMessage + `}`)); err != nil {
++		if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.output_item.done","output_index":0,"item":`+fallbackMessage+`}`)); err != nil {
+ 			t.Fatal(err)
+ 		}
+ 		terminal := fmt.Sprintf(`{"type":"response.%s","response":{"id":"r","status":%q,"output":[]%s}}`, test.status, test.status, test.extra)
+-		if err := state.observe([]byte(terminal)); err != nil {
++		if err := state.observeWithContext(context.Background(), []byte(terminal)); err != nil {
+ 			t.Fatal(err)
+ 		}
+ 		body, err := state.unwrap()
+diff --git a/harness/llm/responsesapi/stream_test.go b/harness/llm/responsesapi/stream_test.go
+index 83c3954..66e9224 100644
+--- a/harness/llm/responsesapi/stream_test.go
++++ b/harness/llm/responsesapi/stream_test.go
+@@ -111,7 +111,7 @@ func TestResponsesTerminalStatuses(t *testing.T) {
+ 		t.Run(test.status+string(test.stop), func(t *testing.T) {
+ 			frame := fmt.Sprintf("data: {\"type\":\"response.%s\",\"response\":{\"id\":\"r\",\"status\":\"%s\",\"output\":[]%s}}", test.status, test.status, test.extra)
+ 			var state responseState
+-			if err := state.observe(primitives.SSEData([]byte(frame))); err != nil {
++			if err := state.observeWithContext(context.Background(), primitives.SSEData([]byte(frame))); err != nil {
+ 				t.Fatal(err)
+ 			}
+ 			body, err := state.unwrap()
+@@ -200,7 +200,7 @@ func TestResponsesStreamCancellation(t *testing.T) {
+ func TestResponsesTerminalPreservesProviderUsage(t *testing.T) {
+ 	const raw = `{"id":"r","status":"completed","output":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"provider_extension":{"cost":0.25}}}`
+ 	var state responseState
+-	if err := state.observe([]byte(`{"type":"response.completed","response":` + raw + `}`)); err != nil {
++	if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+raw+`}`)); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	body, err := state.unwrap()
+@@ -310,7 +310,7 @@ func TestResponseStateValidatesEnvelope(t *testing.T) {
+ 		`[]`,
+ 	} {
+ 		var state responseState
+-		if err := state.observe([]byte(input)); err != nil {
++		if err := state.observeWithContext(context.Background(), []byte(input)); err != nil {
+ 			continue
+ 		}
+ 		if body, err := state.unwrap(); err == nil || body != nil {
+@@ -322,7 +322,7 @@ func TestResponseStateValidatesEnvelope(t *testing.T) {
+ func TestResponseStateLeavesStatusToResponseDecoder(t *testing.T) {
+ 	const raw = `{"id":"r","status":"in_progress","output":[]}`
+ 	var state responseState
+-	if err := state.observe([]byte(`{"type":"response.completed","response":` + raw + `}`)); err != nil {
++	if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+raw+`}`)); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	body, err := state.unwrap()
+@@ -355,7 +355,7 @@ func TestResponseStateCapturesOnlyTerminalTypes(t *testing.T) {
+ 				event = fmt.Sprintf(`{"type":%q,"sequence_number":7,"output_index":0,"item":{"type":"reasoning","id":"rs","summary":[]}}`, test.kind)
+ 			}
+ 			var state responseState
+-			if err := state.observe([]byte(event)); err != nil {
++			if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
+ 				t.Fatal(err)
+ 			}
+ 			body, err := state.unwrap()
+@@ -372,12 +372,12 @@ func TestResponseStateCapturesOnlyTerminalTypes(t *testing.T) {
+ 
+ func TestResponseStateKeepsCapturedTerminalResponse(t *testing.T) {
+ 	var state responseState
+-	if err := state.observe([]byte(`{"type":"response.completed","response":` + completedResponse + `}`)); err != nil {
++	if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+completedResponse+`}`)); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	for _, kind := range []string{"response.in_progress", "response.queued", "response.created", "response.output_text.delta"} {
+ 		event := fmt.Sprintf(`{"type":%q,"response":{"id":"not-terminal","status":"in_progress"}}`, kind)
+-		if err := state.observe([]byte(event)); err != nil {
++		if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
+ 			t.Fatal(err)
+ 		}
+ 		body, err := state.unwrap()
 diff --git a/harness/llm/stream.go b/harness/llm/stream.go
 new file mode 100644
 index 0000000..20ebb53
@@ -7118,15 +7296,19 @@ index 0000000..20ebb53
 +}
 diff --git a/harness/llm/stream_test.go b/harness/llm/stream_test.go
 new file mode 100644
-index 0000000..27130f4
+index 0000000..719237f
 --- /dev/null
 +++ b/harness/llm/stream_test.go
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,96 @@
 +package llm
 +
 +import (
 +	"context"
++	"io/fs"
++	"os"
++	"path/filepath"
 +	"slices"
++	"strings"
 +	"testing"
 +)
 +
@@ -7148,5 +7330,69 @@ index 0000000..27130f4
 +	}
 +	if !slices.Equal(got, want) {
 +		t.Fatalf("deltas = %#v, want %#v", got, want)
++	}
++}
++
++// TestProductionStreamObserversKeepCallerContext fails when production code
++// calls observeWithContext with context.Background. That call compiles and
++// then drops live deltas, because EmitStreamDelta only delivers to an observer
++// stored on the request context.
++func TestProductionStreamObserversKeepCallerContext(t *testing.T) {
++	root := moduleRoot(t)
++	var hits []string
++	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		if d.IsDir() {
++			switch d.Name() {
++			case ".git", "vendor":
++				return filepath.SkipDir
++			default:
++				return nil
++			}
++		}
++		name := d.Name()
++		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
++			return nil
++		}
++		data, err := os.ReadFile(path)
++		if err != nil {
++			return err
++		}
++		compact := strings.Join(strings.Fields(string(data)), "")
++		if !strings.Contains(compact, "observeWithContext(context.Background()") {
++			return nil
++		}
++		rel, err := filepath.Rel(root, path)
++		if err != nil {
++			return err
++		}
++		hits = append(hits, rel)
++		return nil
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(hits) > 0 {
++		t.Fatalf("observeWithContext(context.Background()) drops the caller context, so live stream deltas never reach the observer; pass the request context:\n%s", strings.Join(hits, "\n"))
++	}
++}
++
++func moduleRoot(t *testing.T) string {
++	t.Helper()
++	dir, err := os.Getwd()
++	if err != nil {
++		t.Fatal(err)
++	}
++	for {
++		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
++			return dir
++		}
++		parent := filepath.Dir(dir)
++		if parent == dir {
++			t.Fatal("go.mod not found above the test")
++		}
++		dir = parent
 +	}
 +}
