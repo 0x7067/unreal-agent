@@ -1,4 +1,4 @@
-From 83f1d0b90948a69c403c9f7219428f1023f60d66 Mon Sep 17 00:00:00 2001
+From 96856681d967e9e160847c9e0aad3ad1b22f5f5c Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] tui: add /review and /dag integration and presentation
@@ -7,11 +7,13 @@ Subject: [PATCH] tui: add /review and /dag integration and presentation
 Declared soft-fork: modifies upstream TUI files (command picker, review command, live DAG panel/controls, tool details, scroll coalescing, terminal-text sanitizers). Conflicts here are expected on upstream sync; git rerere is recommended.
 ---
  cmd/unreal-agent-tui/bench_test.go            |  45 ++
+ cmd/unreal-agent-tui/commandline.go           |  70 +++
+ cmd/unreal-agent-tui/commandline_test.go      |  36 ++
  cmd/unreal-agent-tui/commands.go              | 102 ++++
  cmd/unreal-agent-tui/commands_test.go         | 139 ++++++
  cmd/unreal-agent-tui/conversation_test.go     |  63 +++
- cmd/unreal-agent-tui/dag.go                   | 458 ++++++++++++++++++
- cmd/unreal-agent-tui/dag_test.go              |  87 ++++
+ cmd/unreal-agent-tui/dag.go                   | 462 ++++++++++++++++++
+ cmd/unreal-agent-tui/dag_test.go              | 122 +++++
  cmd/unreal-agent-tui/files.go                 |  84 ++--
  cmd/unreal-agent-tui/help.go                  |   2 +-
  .../internal/terminaltext/text.go             |  89 +++-
@@ -19,8 +21,8 @@ Declared soft-fork: modifies upstream TUI files (command picker, review command,
  cmd/unreal-agent-tui/main.go                  |   5 +
  cmd/unreal-agent-tui/preferences_test.go      |   4 +-
  cmd/unreal-agent-tui/results.go               |  71 +++
- cmd/unreal-agent-tui/review.go                | 126 +++++
- cmd/unreal-agent-tui/review_test.go           | 280 +++++++++++
+ cmd/unreal-agent-tui/review.go                | 130 +++++
+ cmd/unreal-agent-tui/review_test.go           | 313 ++++++++++++
  cmd/unreal-agent-tui/run.go                   |  49 +-
  cmd/unreal-agent-tui/scroll.go                |  28 +-
  cmd/unreal-agent-tui/scroll_test.go           |  80 +++
@@ -30,9 +32,11 @@ Declared soft-fork: modifies upstream TUI files (command picker, review command,
  cmd/unreal-agent-tui/startup_test.go          |   9 +-
  cmd/unreal-agent-tui/tools.go                 |  83 +++-
  cmd/unreal-agent-tui/tools_test.go            | 154 ++++++
- cmd/unreal-agent-tui/ui.go                    | 229 ++++++---
- 25 files changed, 2329 insertions(+), 129 deletions(-)
+ cmd/unreal-agent-tui/ui.go                    | 227 ++++++---
+ 27 files changed, 2510 insertions(+), 128 deletions(-)
  create mode 100644 cmd/unreal-agent-tui/bench_test.go
+ create mode 100644 cmd/unreal-agent-tui/commandline.go
+ create mode 100644 cmd/unreal-agent-tui/commandline_test.go
  create mode 100644 cmd/unreal-agent-tui/commands.go
  create mode 100644 cmd/unreal-agent-tui/commands_test.go
  create mode 100644 cmd/unreal-agent-tui/conversation_test.go
@@ -93,6 +97,124 @@ index 0000000..59f0ddb
 +	m := benchModel(b, 60)
 +	for b.Loop() {
 +		_ = m.View()
++	}
++}
+diff --git a/cmd/unreal-agent-tui/commandline.go b/cmd/unreal-agent-tui/commandline.go
+new file mode 100644
+index 0000000..2a663a2
+--- /dev/null
++++ b/cmd/unreal-agent-tui/commandline.go
+@@ -0,0 +1,70 @@
++package main
++
++import (
++	"fmt"
++	"strings"
++	"unicode"
++	"unicode/utf8"
++)
++
++// splitCommandArgs splits a slash-command tail on whitespace outside quotes.
++// Single quotes are literal. A double-quoted span keeps spaces and treats \\
++// and \" as escapes. An unclosed quote is an error so the command is not run
++// with a truncated path.
++func splitCommandArgs(s string) ([]string, error) {
++	var args []string
++	var b strings.Builder
++	inArg := false
++	var quote rune
++	for i := 0; i < len(s); {
++		r, size := utf8.DecodeRuneInString(s[i:])
++		if quote == '\'' {
++			if r == '\'' {
++				quote = 0
++			} else {
++				b.WriteRune(r)
++			}
++			i += size
++			continue
++		}
++		if quote == '"' {
++			if r == '\\' {
++				next, nextSize := utf8.DecodeRuneInString(s[i+size:])
++				if next == '\\' || next == '"' {
++					b.WriteRune(next)
++					i += size + nextSize
++					continue
++				}
++			}
++			if r == '"' {
++				quote = 0
++			} else {
++				b.WriteRune(r)
++			}
++			i += size
++			continue
++		}
++		switch {
++		case unicode.IsSpace(r):
++			if inArg {
++				args = append(args, b.String())
++				b.Reset()
++				inArg = false
++			}
++		case r == '\'' || r == '"':
++			inArg = true
++			quote = r
++		default:
++			inArg = true
++			b.WriteRune(r)
++		}
++		i += size
++	}
++	if quote != 0 {
++		return nil, fmt.Errorf("unterminated quote in command arguments; close the quote so the value stays one argument")
++	}
++	if inArg {
++		args = append(args, b.String())
++	}
++	return args, nil
++}
+diff --git a/cmd/unreal-agent-tui/commandline_test.go b/cmd/unreal-agent-tui/commandline_test.go
+new file mode 100644
+index 0000000..be5295a
+--- /dev/null
++++ b/cmd/unreal-agent-tui/commandline_test.go
+@@ -0,0 +1,36 @@
++package main
++
++import (
++	"slices"
++	"strings"
++	"testing"
++)
++
++func TestSplitCommandArgsKeepsQuotedWords(t *testing.T) {
++	tests := []struct {
++		in   string
++		want []string
++	}{
++		{in: "--workspace '/work tree'", want: []string{"--workspace", "/work tree"}},
++		{in: `--workspace "/work tree"`, want: []string{"--workspace", "/work tree"}},
++		{in: "--out=/tmp/other", want: []string{"--out=/tmp/other"}},
++		{in: `cancel "missing node"`, want: []string{"cancel", "missing node"}},
++		{in: "pause", want: []string{"pause"}},
++		{in: "   ", want: nil},
++	}
++	for _, test := range tests {
++		got, err := splitCommandArgs(test.in)
++		if err != nil {
++			t.Fatalf("split %q: %v", test.in, err)
++		}
++		if !slices.Equal(got, test.want) {
++			t.Fatalf("split %q = %#v, want %#v", test.in, got, test.want)
++		}
++	}
++}
++
++func TestSplitCommandArgsRejectsAnOpenQuote(t *testing.T) {
++	if _, err := splitCommandArgs("--workspace '/work tree"); err == nil || !strings.Contains(err.Error(), "unterminated") {
++		t.Fatalf("open quote error = %v", err)
 +	}
 +}
 diff --git a/cmd/unreal-agent-tui/commands.go b/cmd/unreal-agent-tui/commands.go
@@ -419,10 +541,10 @@ index 0000000..cc44b1c
 +}
 diff --git a/cmd/unreal-agent-tui/dag.go b/cmd/unreal-agent-tui/dag.go
 new file mode 100644
-index 0000000..f92cce4
+index 0000000..771c86a
 --- /dev/null
 +++ b/cmd/unreal-agent-tui/dag.go
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,462 @@
 +package main
 +
 +import (
@@ -508,7 +630,11 @@ index 0000000..f92cce4
 +
 +func (m *model) handleDAGCommand(rest string) tea.Cmd {
 +	m.composer.Reset()
-+	fields := strings.Fields(rest)
++	fields, err := splitCommandArgs(rest)
++	if err != nil {
++		m.append("DAG", err.Error())
++		return nil
++	}
 +	if len(fields) == 0 {
 +		m.dag.open = !m.dag.open
 +		m.dag.inspectOpen = false
@@ -883,10 +1009,10 @@ index 0000000..f92cce4
 +}
 diff --git a/cmd/unreal-agent-tui/dag_test.go b/cmd/unreal-agent-tui/dag_test.go
 new file mode 100644
-index 0000000..2f7521f
+index 0000000..e284530
 --- /dev/null
 +++ b/cmd/unreal-agent-tui/dag_test.go
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,122 @@
 +package main
 +
 +import (
@@ -898,6 +1024,41 @@ index 0000000..2f7521f
 +	tea "charm.land/bubbletea/v2"
 +	"github.com/unreallabsai/unreal-agent/cmd/internal/dag"
 +)
++
++func TestDAGCommandKeepsQuotedNodeID(t *testing.T) {
++	ctx := context.Background()
++	rt := dag.NewRuntime(ctx, dag.RuntimeConfig{
++		Workspace: t.TempDir(),
++		StateDir:  t.TempDir(),
++		Shell:     "/bin/sh",
++	})
++	defer rt.Close()
++	snap, err := rt.Start(ctx, dag.StartRequest{
++		Name:  "quoted",
++		Nodes: []dag.NodeSpec{{ID: "only", Kind: dag.KindShell, Command: "true"}},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	th, err := loadTheme(defaultTheme)
++	if err != nil {
++		t.Fatal(err)
++	}
++	m := newModel(ctx, nil, nil, "/workspace", "/runs", options{provider: "test", model: "m", effort: "low", theme: th})
++	m.dag.runtime = rt
++	m.dag.active = &snap
++	cmd := m.handleDAGCommand(`retry "missing node"`)
++	if cmd == nil {
++		t.Fatal("expected a DAG action")
++	}
++	msg, ok := cmd().(dagActionResult)
++	if !ok {
++		t.Fatalf("result type %T", cmd())
++	}
++	if msg.err == nil || !strings.Contains(msg.err.Error(), "missing node") {
++		t.Fatalf("quoted node id was not kept: %v", msg.err)
++	}
++}
 +
 +func TestTUIDAGPanelNavigationInspectAndControls(t *testing.T) {
 +	ctx := context.Background()
@@ -1072,7 +1233,13 @@ index 3833c05..1873cf6 100644
 +func (m model) pickerPane(title, hint, empty string, height, width, count, selected int, label func(i int, selected bool, labelWidth int) string) string {
 +	if height == 0 {
 +		return ""
-+	}
+ 	}
+-	if len(content) == 0 {
+-		status := "No matching files"
+-		if m.files.scanning {
+-			status = "Scanning workspace…"
+-		} else if m.files.searching {
+-			status = "Searching…"
 +	overhead, innerWidth := 1, width
 +	if m.theme.Delimiter != "" {
 +		overhead, innerWidth = 2, width-2
@@ -1086,16 +1253,10 @@ index 3833c05..1873cf6 100644
 +		if i == selected {
 +			marker = "› "
 +			style = style.Foreground(lipgloss.Color(m.theme.SelectionForeground)).Background(lipgloss.Color(m.theme.Selection))
-+		}
+ 		}
 +		content = append(content, renderSurface(style.Width(innerWidth).Padding(0, 1), marker+label(i, i == selected, max(1, innerWidth-4))))
- 	}
- 	if len(content) == 0 {
--		status := "No matching files"
--		if m.files.scanning {
--			status = "Scanning workspace…"
--		} else if m.files.searching {
--			status = "Searching…"
--		}
++	}
++	if len(content) == 0 {
  		content = append(content, renderSurface(textStyle(m.theme.SurfaceMuted).Background(lipgloss.Color(m.theme.Surface)).
 -			Width(innerWidth).Padding(0, 1), ansi.Truncate(status, max(1, innerWidth-2), "…")))
 +			Width(innerWidth).Padding(0, 1), ansi.Truncate(empty, max(1, innerWidth-2), "…")))
@@ -1438,10 +1599,10 @@ index 0c11c0a..6f23951 100644
 +}
 diff --git a/cmd/unreal-agent-tui/review.go b/cmd/unreal-agent-tui/review.go
 new file mode 100644
-index 0000000..4eaa7a3
+index 0000000..4cd1aec
 --- /dev/null
 +++ b/cmd/unreal-agent-tui/review.go
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,130 @@
 +package main
 +
 +import (
@@ -1505,7 +1666,11 @@ index 0000000..4eaa7a3
 +		m.append("Review", err.Error())
 +		return nil
 +	}
-+	user := strings.Fields(rest)
++	user, err := splitCommandArgs(rest)
++	if err != nil {
++		m.append("Review", err.Error())
++		return nil
++	}
 +	if slices.ContainsFunc(user, func(arg string) bool {
 +		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 +		return strings.HasPrefix(arg, "-") && name == "out"
@@ -1570,10 +1735,10 @@ index 0000000..4eaa7a3
 +}
 diff --git a/cmd/unreal-agent-tui/review_test.go b/cmd/unreal-agent-tui/review_test.go
 new file mode 100644
-index 0000000..a5c7ac0
+index 0000000..f0a2820
 --- /dev/null
 +++ b/cmd/unreal-agent-tui/review_test.go
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,313 @@
 +package main
 +
 +import (
@@ -1777,6 +1942,39 @@ index 0000000..a5c7ac0
 +	}
 +	if m.startReview("cancel") != nil || m.lines[len(m.lines)-1].text != "No review running." {
 +		t.Fatal("idle cancel not reported")
++	}
++}
++
++func TestReviewKeepsQuotedArguments(t *testing.T) {
++	m := reviewTestModel(t, "success")
++	cmd := m.startReview("--workspace '/work tree'")
++	if m.reviewing == nil {
++		t.Fatalf("review did not start: %+v", m.lines)
++	}
++	msg := waitReview(t, &m, cmd)
++	if msg.err != nil {
++		t.Fatalf("review failed: %v %s", msg.err, msg.stderr)
++	}
++	raw, err := os.ReadFile(m.review.out + ".args")
++	if err != nil {
++		t.Fatal(err)
++	}
++	var args []string
++	if err := json.Unmarshal(raw, &args); err != nil {
++		t.Fatal(err)
++	}
++	if !slices.Contains(args, "/work tree") || slices.Contains(args, "'/work") || slices.Contains(args, "tree'") {
++		t.Fatalf("quoted workspace was split: %q", args)
++	}
++}
++
++func TestReviewRejectsUnterminatedQuote(t *testing.T) {
++	m := reviewTestModel(t, "success")
++	if m.startReview("--workspace '/work tree") != nil || m.reviewing != nil {
++		t.Fatal("review started with an open quote")
++	}
++	if len(m.lines) == 0 || !strings.Contains(m.lines[len(m.lines)-1].text, "unterminated quote") {
++		t.Fatalf("open quote not reported: %+v", m.lines)
 +	}
 +}
 +
@@ -2871,10 +3069,6 @@ index 327fd6d..b9319ec 100644
 -		if (entry.label == "Agent" || entry.label == "Reasoning") && err == nil {
 -			if entry.width != width {
 -				entry.rendered = entry.text
--				if rendered, err := markdown.Render(entry.text); err == nil {
--					entry.rendered = strings.Trim(terminaltext.CleanStyled(rendered), "\n")
--				}
--				entry.width = width
 +		continued := entry.label == "Reasoning" && i > 0 && m.lines[i-1].label == "Reasoning"
 +		if entry.width != width {
 +			if renderer == nil && renderErr == nil {
@@ -2882,6 +3076,29 @@ index 327fd6d..b9319ec 100644
 +				reasoningStyle := m.theme.markdownStyles()
 +				reasoningStyle.Document.Color = &m.theme.Hint
 +				reasoningRenderer, reasoningErr = glamour.NewTermRenderer(glamour.WithStyles(reasoningStyle), glamour.WithWordWrap(max(1, width-5)), glamour.WithChromaFormatter("terminal16m"))
++			}
++			color := m.theme.Muted
++			style := textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).Width(width).Padding(0, 1, 0, 2)
++			switch entry.label {
++			case "You":
++				style = style.Foreground(lipgloss.Color(m.theme.UserForeground)).Background(lipgloss.Color(m.theme.User)).Padding(1, 1, 1, 2)
++			case "Agent":
++			case "Run failed", "Model failed", "Send failed", "Skill error":
++				color = m.theme.Error
++			default:
++				style = style.Foreground(lipgloss.Color(m.theme.Muted))
++			}
++			content := entry.text
++			markdown, err := renderer, renderErr
++			if entry.label == "Reasoning" {
++				markdown, err = reasoningRenderer, reasoningErr
++			}
++			if (entry.label == "Agent" || entry.label == "Reasoning") && err == nil {
+ 				if rendered, err := markdown.Render(entry.text); err == nil {
+-					entry.rendered = strings.Trim(terminaltext.CleanStyled(rendered), "\n")
++					content = strings.Trim(terminaltext.CleanStyled(rendered), "\n")
+ 				}
+-				entry.width = width
  			}
 -			content = entry.rendered
 -		}
@@ -2896,36 +3113,15 @@ index 327fd6d..b9319ec 100644
 -		if entry.label == "Reasoning" && i > 0 && m.lines[i-1].label == "Reasoning" {
 -			blocks[len(blocks)-1] += "\n" + block
 -		} else {
-+			color := m.theme.Muted
-+			style := textStyle(m.theme.Foreground).Background(lipgloss.Color(m.theme.Background)).Width(width).Padding(0, 1, 0, 2)
-+			switch entry.label {
-+			case "You":
-+				style = style.Foreground(lipgloss.Color(m.theme.UserForeground)).Background(lipgloss.Color(m.theme.User)).Padding(1, 1, 1, 2)
-+			case "Agent":
-+			case "Run failed", "Model failed", "Send failed", "Skill error":
-+				color = m.theme.Error
-+			default:
-+				style = style.Foreground(lipgloss.Color(m.theme.Muted))
-+			}
-+			content := entry.text
-+			markdown, err := renderer, renderErr
- 			if entry.label == "Reasoning" {
--				block = renderSurface(style.Bold(true), "Thinking") + "\n" + block
-+				markdown, err = reasoningRenderer, reasoningErr
- 			}
--			blocks = append(blocks, block)
-+			if (entry.label == "Agent" || entry.label == "Reasoning") && err == nil {
-+				if rendered, err := markdown.Render(entry.text); err == nil {
-+					content = strings.Trim(terminaltext.CleanStyled(rendered), "\n")
-+				}
-+			}
 +			if entry.label != "You" && entry.label != "Agent" && entry.label != "Reasoning" {
 +				content = textStyle(color).Bold(true).Render(entry.label) + "\n" + content
 +			}
-+			if entry.label == "Reasoning" {
+ 			if entry.label == "Reasoning" {
+-				block = renderSurface(style.Bold(true), "Thinking") + "\n" + block
 +				style = style.Foreground(lipgloss.Color(m.theme.Hint))
 +				content = lipgloss.JoinHorizontal(lipgloss.Top, textStyle(m.theme.Hint).Render("• "), content)
-+			}
+ 			}
+-			blocks = append(blocks, block)
 +			entry.block = renderSurface(style, content)
 +			if entry.label == "Reasoning" && !continued {
 +				entry.block = renderSurface(style.Bold(true), "Thinking") + "\n" + entry.block
@@ -2959,11 +3155,12 @@ index 327fd6d..b9319ec 100644
 +	var body string
  	if m.theme.Delimiter != "" {
  		body = m.framedPane("Conversation", hint, conversation, m.theme.Background, chatWidth)
+-	}
+-	if m.detailsOpen {
 +	} else {
 +		body = m.heading("", hint, m.theme.Background, m.theme.Accent, m.theme.Hint, chatWidth) + "\n" +
 +			renderSurface(pane.PaddingLeft(0).PaddingBottom(1), conversation)
- 	}
--	if m.detailsOpen {
++	}
 +	if m.dag.open {
 +		if m.dag.inspectOpen {
 +			details := m.selection.render(m.details, true, m.theme)

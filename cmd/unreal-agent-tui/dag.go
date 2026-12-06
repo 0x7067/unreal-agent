@@ -83,7 +83,11 @@ func (m *model) applyDAGSnapshot(snap dag.Snapshot) {
 
 func (m *model) handleDAGCommand(rest string) tea.Cmd {
 	m.composer.Reset()
-	fields := strings.Fields(rest)
+	fields, err := splitCommandArgs(rest)
+	if err != nil {
+		m.append("DAG", err.Error())
+		return nil
+	}
 	if len(fields) == 0 {
 		m.dag.open = !m.dag.open
 		m.dag.inspectOpen = false
