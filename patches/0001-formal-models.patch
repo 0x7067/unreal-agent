@@ -1,10 +1,11 @@
-From f89ef92105a9c922506394936733e295c2db3507 Mon Sep 17 00:00:00 2001
+From 63bcd295078c74913f4d51e1ba52244c49dcefdf Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] formal: add Bend models, source-linked contracts, and proof
  tooling
 
 Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the restricted Go predicates and generated API enums. Additive: no upstream file is touched.
+
 ---
  LAWS.bend                                     |    16 +
  PROOF.bend                                    |    17 +
@@ -7335,7 +7336,7 @@ index 0000000..c16c7be
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coverage.json b/tools/formal/models/coverage.json
 new file mode 100644
-index 0000000..dcf5fcd
+index 0000000..ca717ed
 --- /dev/null
 +++ b/tools/formal/models/coverage.json
 @@ -0,0 +1,389 @@
@@ -7418,7 +7419,7 @@ index 0000000..dcf5fcd
 +      "status": "unproved",
 +      "models": [],
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
-+      "source_sha256": "2d7b8f7a134eac7a02d80a6c7f94516d0fa54ad432171acdab6decc186061cff"
++      "source_sha256": "6fd8631edec5534aaa0193e12d43645e3b65330e5560c11c542526bdae649585"
 +    },
 +    "cmd/internal/providers": {
 +      "status": "unproved",

@@ -1,9 +1,10 @@
-From 81e3c28ac54b9f20fa694be5d0e749a22dd93e6b Mon Sep 17 00:00:00 2001
+From 3fefcd9492e58e1a089dafa3c597514663b8eb48 Mon Sep 17 00:00:00 2001
 From: 0x7067 <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] build: integrate the review command and fork release
 
 Seven lines in the runner entry point dispatch the review subcommand, plus the fork's Makefile targets, release configuration, CI jobs, Dockerfile and lint config.
+
 ---
  .dockerignore                     |   2 +
  .gitattributes                    |   3 +
@@ -15,10 +16,10 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  .golangci.yml                     |  36 +++++++++++
  .goreleaser.yaml                  |  27 +++++++-
  Dockerfile                        |   1 +
- Makefile                          |  88 ++++++++++++++++++++++++-
+ Makefile                          |  90 +++++++++++++++++++++++++-
  cmd/unreal-agent-runner/README.md |  60 ++++++++++++++++-
  cmd/unreal-agent-runner/main.go   |  11 ++++
- 13 files changed, 441 insertions(+), 10 deletions(-)
+ 13 files changed, 443 insertions(+), 10 deletions(-)
  create mode 100644 .gitattributes
  create mode 100644 .github/CODEOWNERS
  create mode 100644 .github/workflows/review.yml
@@ -65,7 +66,7 @@ index 0000000..305e8ec
 +/go.mod @0x7067
 +/go.sum @0x7067
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 7ccb017..448907d 100644
+index 7ccb017..9c38280 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -90,3 +90,82 @@ jobs:
@@ -126,7 +127,7 @@ index 7ccb017..448907d 100644
 +        with:
 +          go-version-file: go.mod
 +          cache: false
-+      - name: Lint the review packages
++      - name: Lint review and DAG packages
 +        run: |
 +          make install-review-lint
 +          make review-lint
@@ -450,7 +451,7 @@ index ca4c3f6..d622126 100644
  
  # Debian 13.7 (trixie), image build 2026-09-18.
 diff --git a/Makefile b/Makefile
-index 44a1d48..5e3fd27 100644
+index 44a1d48..8d49464 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -1,4 +1,13 @@
@@ -468,7 +469,7 @@ index 44a1d48..5e3fd27 100644
  
  build:
  	go build -trimpath -o bin/unreal-agent-runner ./cmd/unreal-agent-runner
-@@ -8,7 +17,80 @@ test:
+@@ -8,7 +17,82 @@ test:
  	go test -race ./...
  	go -C cmd/unreal-agent-tui test -race ./...
  
@@ -532,8 +533,10 @@ index 44a1d48..5e3fd27 100644
 +review-prove:
 +	BEND="$(BEND)" sh tools/formal/models/review/prove.sh
 +
++# DAG is included because f229e9d landed it outside this gate and discarded
++# worktree and log errors. A new blank error in that package fails this target.
 +review-lint:
-+	$(GOLANGCI_LINT) run ./cmd/internal/review/... ./cmd/internal/reviewcli/... ./review/...
++	$(GOLANGCI_LINT) run ./cmd/internal/review/... ./cmd/internal/reviewcli/... ./review/... ./cmd/internal/dag/...
 +
 +install-review-lint:
 +	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
