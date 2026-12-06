@@ -154,7 +154,7 @@
     "cmd/unreal-agent-tui": {
       "status": "unproved",
       "models": [],
-      "source_sha256": "7d5e06b6eb16e9ca0ffee6bb1541d3bf3aec948a01544aeac0884c3b31ca152d",
+      "source_sha256": "982ae29038752308d95c79eaf0532a9a2f63aba40c124b81e89dbe8953ba39ef",
       "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
     },
     "cmd/unreal-agent-tui/internal/filesearch": {

@@ -10,6 +10,41 @@ import (
 	"github.com/unreallabsai/unreal-agent/cmd/internal/dag"
 )
 
+func TestDAGCommandKeepsQuotedNodeID(t *testing.T) {
+	ctx := context.Background()
+	rt := dag.NewRuntime(ctx, dag.RuntimeConfig{
+		Workspace: t.TempDir(),
+		StateDir:  t.TempDir(),
+		Shell:     "/bin/sh",
+	})
+	defer rt.Close()
+	snap, err := rt.Start(ctx, dag.StartRequest{
+		Name:  "quoted",
+		Nodes: []dag.NodeSpec{{ID: "only", Kind: dag.KindShell, Command: "true"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := loadTheme(defaultTheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(ctx, nil, nil, "/workspace", "/runs", options{provider: "test", model: "m", effort: "low", theme: th})
+	m.dag.runtime = rt
+	m.dag.active = &snap
+	cmd := m.handleDAGCommand(`retry "missing node"`)
+	if cmd == nil {
+		t.Fatal("expected a DAG action")
+	}
+	msg, ok := cmd().(dagActionResult)
+	if !ok {
+		t.Fatalf("result type %T", cmd())
+	}
+	if msg.err == nil || !strings.Contains(msg.err.Error(), "missing node") {
+		t.Fatalf("quoted node id was not kept: %v", msg.err)
+	}
+}
+
 func TestTUIDAGPanelNavigationInspectAndControls(t *testing.T) {
 	ctx := context.Background()
 	rt := dag.NewRuntime(ctx, dag.RuntimeConfig{
