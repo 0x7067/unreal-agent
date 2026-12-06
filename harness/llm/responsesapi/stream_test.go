@@ -111,7 +111,7 @@ func TestResponsesTerminalStatuses(t *testing.T) {
 		t.Run(test.status+string(test.stop), func(t *testing.T) {
 			frame := fmt.Sprintf("data: {\"type\":\"response.%s\",\"response\":{\"id\":\"r\",\"status\":\"%s\",\"output\":[]%s}}", test.status, test.status, test.extra)
 			var state responseState
-			if err := state.observe(primitives.SSEData([]byte(frame))); err != nil {
+			if err := state.observeWithContext(context.Background(), primitives.SSEData([]byte(frame))); err != nil {
 				t.Fatal(err)
 			}
 			body, err := state.unwrap()
@@ -200,7 +200,7 @@ func TestResponsesStreamCancellation(t *testing.T) {
 func TestResponsesTerminalPreservesProviderUsage(t *testing.T) {
 	const raw = `{"id":"r","status":"completed","output":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"provider_extension":{"cost":0.25}}}`
 	var state responseState
-	if err := state.observe([]byte(`{"type":"response.completed","response":` + raw + `}`)); err != nil {
+	if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+raw+`}`)); err != nil {
 		t.Fatal(err)
 	}
 	body, err := state.unwrap()
@@ -310,7 +310,7 @@ func TestResponseStateValidatesEnvelope(t *testing.T) {
 		`[]`,
 	} {
 		var state responseState
-		if err := state.observe([]byte(input)); err != nil {
+		if err := state.observeWithContext(context.Background(), []byte(input)); err != nil {
 			continue
 		}
 		if body, err := state.unwrap(); err == nil || body != nil {
@@ -322,7 +322,7 @@ func TestResponseStateValidatesEnvelope(t *testing.T) {
 func TestResponseStateLeavesStatusToResponseDecoder(t *testing.T) {
 	const raw = `{"id":"r","status":"in_progress","output":[]}`
 	var state responseState
-	if err := state.observe([]byte(`{"type":"response.completed","response":` + raw + `}`)); err != nil {
+	if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+raw+`}`)); err != nil {
 		t.Fatal(err)
 	}
 	body, err := state.unwrap()
@@ -355,7 +355,7 @@ func TestResponseStateCapturesOnlyTerminalTypes(t *testing.T) {
 				event = fmt.Sprintf(`{"type":%q,"sequence_number":7,"output_index":0,"item":{"type":"reasoning","id":"rs","summary":[]}}`, test.kind)
 			}
 			var state responseState
-			if err := state.observe([]byte(event)); err != nil {
+			if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
 				t.Fatal(err)
 			}
 			body, err := state.unwrap()
@@ -372,12 +372,12 @@ func TestResponseStateCapturesOnlyTerminalTypes(t *testing.T) {
 
 func TestResponseStateKeepsCapturedTerminalResponse(t *testing.T) {
 	var state responseState
-	if err := state.observe([]byte(`{"type":"response.completed","response":` + completedResponse + `}`)); err != nil {
+	if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+completedResponse+`}`)); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"response.in_progress", "response.queued", "response.created", "response.output_text.delta"} {
 		event := fmt.Sprintf(`{"type":%q,"response":{"id":"not-terminal","status":"in_progress"}}`, kind)
-		if err := state.observe([]byte(event)); err != nil {
+		if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
 			t.Fatal(err)
 		}
 		body, err := state.unwrap()

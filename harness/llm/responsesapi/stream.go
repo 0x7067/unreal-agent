@@ -143,10 +143,6 @@ type responseState struct {
 	err      error
 }
 
-func (state *responseState) observe(data []byte) error {
-	return state.observeWithContext(context.Background(), data)
-}
-
 func (state *responseState) observeWithContext(ctx context.Context, data []byte) error {
 	if state.terminal || state.err != nil {
 		return state.err

@@ -111,10 +111,6 @@ type chatStream struct {
 	done              bool
 }
 
-func (stream *chatStream) observe(data []byte) error {
-	return stream.observeWithContext(context.Background(), data)
-}
-
 func (stream *chatStream) observeWithContext(ctx context.Context, data []byte) error {
 	if stream.done || len(data) == 0 {
 		return nil

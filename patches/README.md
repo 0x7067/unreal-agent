@@ -35,7 +35,7 @@ fails loudly instead of drifting.
 | `0006-agent-skills.patch` | `.claude/skills/verify-unreal-agent-tui/**` | Verification scripts for the TUI |
 | `0007-fork-maintenance.patch` | `script/**` | This tooling |
 | `0008-provider-catalogs.patch` | Provider registry, shared model settings and inference clients | OpenCode Go, local Qwen, and prompt-cache configuration |
-| `0009-acp-server.patch` | `cmd/internal/acpcli/**`, streaming observer hooks in `harness/llm/**` | Additive ACP v1 JSON-RPC 2.0 server over stdio with live delta streaming, MCP bridging, and DAG plans |
+| `0009-acp-server.patch` | `cmd/internal/acpcli/**`, streaming observer hooks and the Messages/Responses stream tests in `harness/llm/**` | Additive ACP v1 JSON-RPC 2.0 server over stdio with live delta streaming, MCP bridging, and DAG plans |
 | `0010-bb-plugin.patch` | `bb-plugin/**` | Dedicated BB ACP provider plugin registering `acp-unreal-agent` with the Unreal Labs icon (`./icons/unreal-labs.svg`) |
 
 Order matters only where code depends on code: review and formal apply before the TUI

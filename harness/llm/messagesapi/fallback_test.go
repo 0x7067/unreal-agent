@@ -1,6 +1,7 @@
 package messagesapi
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -204,7 +205,7 @@ func TestFallbackRejectsUnsupportedBlocks(t *testing.T) {
 			var state streamingState
 			observeEvents(t, &state, streamMessageStart)
 			event := fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":%s}`, block)
-			if err := state.observe([]byte(event)); err == nil || !strings.Contains(err.Error(), "unsupported output block type") {
+			if err := state.observeWithContext(context.Background(), []byte(event)); err == nil || !strings.Contains(err.Error(), "unsupported output block type") {
 				t.Fatalf("streamed block = %s, error = %v", block, err)
 			}
 		})

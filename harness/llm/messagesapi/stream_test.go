@@ -2,6 +2,7 @@ package messagesapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ func liveStream(t *testing.T, name string) []byte {
 func observeStream(state *streamingState, stream []byte) error {
 	for frame := range bytes.SplitSeq(stream, []byte("\n\n")) {
 		if data := bytes.TrimSpace(primitives.SSEData(frame)); len(data) != 0 {
-			if err := state.observe(data); err != nil {
+			if err := state.observeWithContext(context.Background(), data); err != nil {
 				return err
 			}
 		}
@@ -39,7 +40,7 @@ func observeStream(state *streamingState, stream []byte) error {
 func observeEvents(t *testing.T, state *streamingState, events ...string) {
 	t.Helper()
 	for _, event := range events {
-		if err := state.observe([]byte(event)); err != nil {
+		if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
 			t.Fatalf("%s: %v", event, err)
 		}
 	}
@@ -305,7 +306,7 @@ func TestStreamRejectsInvalidTransitions(t *testing.T) {
 			var state streamingState
 			var err error
 			for _, event := range events {
-				if err = state.observe([]byte(event)); err != nil {
+				if err = state.observeWithContext(context.Background(), []byte(event)); err != nil {
 					break
 				}
 			}
@@ -333,7 +334,7 @@ func TestStreamRejectsFinalizedInvalidToolInput(t *testing.T) {
 		`{"type":"content_block_stop","index":0}`,
 		`{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}`,
 	)
-	if err := state.observe([]byte(`{"type":"message_stop"}`)); err == nil {
+	if err := state.observeWithContext(context.Background(), []byte(`{"type":"message_stop"}`)); err == nil {
 		t.Fatal("accepted invalid finalized tool input")
 	}
 }

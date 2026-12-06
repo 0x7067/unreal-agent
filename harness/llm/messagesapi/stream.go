@@ -19,10 +19,6 @@ type streamingState struct {
 	apiError *APIError
 }
 
-func (state *streamingState) observe(data []byte) error {
-	return state.observeWithContext(context.Background(), data)
-}
-
 func (state *streamingState) observeWithContext(ctx context.Context, data []byte) error {
 	if state.terminal {
 		return nil
