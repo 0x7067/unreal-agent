@@ -100,10 +100,12 @@ func (e ShellExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeOu
 
 	raw := buf.String()
 	outputPath := ""
+	var writeErr error
 	if req.OutputDir != "" {
-		_ = os.MkdirAll(req.OutputDir, 0o700)
-		outputPath = filepath.Join(req.OutputDir, sanitizePathPart(req.Node.ID)+".log")
-		_ = os.WriteFile(outputPath, []byte(raw), 0o600)
+		if writeErr = os.MkdirAll(req.OutputDir, 0o700); writeErr == nil {
+			outputPath = filepath.Join(req.OutputDir, sanitizePathPart(req.Node.ID)+".log")
+			writeErr = os.WriteFile(outputPath, []byte(raw), 0o600)
+		}
 	}
 
 	out := NodeOutput{
@@ -113,7 +115,11 @@ func (e ShellExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeOu
 	}
 	if err != nil {
 		out.Error = fmt.Sprintf("command exited with code %d: %v", exitCode, err)
-		return out, err
+		return out, errors.Join(err, writeErr)
+	}
+	if writeErr != nil {
+		out.Error = writeErr.Error()
+		return out, writeErr
 	}
 	return out, nil
 }
@@ -181,7 +187,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeO
 		ViewImage: viewimage.New(viewimage.Config{Directory: req.WorkDir}),
 	}, enabled...)
 	for _, skill := range e.cfg.Skills {
-		_, _ = registry.RegisterSkill(skill)
+		if _, err := registry.RegisterSkill(skill); err != nil {
+			return NodeOutput{Error: err.Error()}, err
+		}
 	}
 
 	builder := contextbuilder.NewBuilder(e.cfg.Skills...)
@@ -222,6 +230,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeO
 	var mu sync.Mutex
 	var lastMessage string
 	var modelErr string
+	var stopErr error
 	stopSubmitted := false
 
 	submitStopWhenIdle := func() {
@@ -234,11 +243,18 @@ func (e *AgentExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeO
 		mu.Unlock()
 		payload, err := json.Marshal(inbox.ControlMessage{Mode: inbox.StopWhenIdle, Reason: "dag node finished"})
 		if err != nil {
+			mu.Lock()
+			stopErr = err
+			mu.Unlock()
 			return
 		}
-		_ = inputs.Submit(runCtx, inbox.Input{
+		if err := inputs.Submit(runCtx, inbox.Input{
 			ID: inbox.ID(uuid.New().String()), Kind: inbox.InputControl, Payload: payload,
-		})
+		}); err != nil {
+			mu.Lock()
+			stopErr = err
+			mu.Unlock()
+		}
 	}
 
 	obs := store.AddObserver(func(_ session.ID, item sessionstore.Item) {
@@ -295,14 +311,19 @@ func (e *AgentExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeO
 	mu.Lock()
 	summary := BoundText(strings.TrimSpace(lastMessage), MaxSummaryBytes)
 	failure := modelErr
+	stopFailure := stopErr
 	mu.Unlock()
 
 	outputPath := filepath.Join(sessionDir, "summary.txt")
-	_ = os.WriteFile(outputPath, []byte(summary), 0o600)
+	writeErr := os.WriteFile(outputPath, []byte(summary), 0o600)
 
 	out := NodeOutput{
 		Summary:    summary,
 		OutputPath: outputPath,
+	}
+	if writeErr != nil {
+		out.Error = writeErr.Error()
+		return out, errors.Join(writeErr, runErr)
 	}
 	if runErr != nil && !errors.Is(runErr, context.Canceled) {
 		out.Error = runErr.Error()
@@ -315,6 +336,10 @@ func (e *AgentExecutor) Execute(ctx context.Context, req NodeExecRequest) (NodeO
 	if failure != "" {
 		out.Error = failure
 		return out, errors.New(failure)
+	}
+	if stopFailure != nil {
+		out.Error = stopFailure.Error()
+		return out, stopFailure
 	}
 	return out, nil
 }

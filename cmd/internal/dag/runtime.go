@@ -438,10 +438,9 @@ func (r *Runtime) finishNode(dagID, nodeID, wtPath string, out NodeOutput, execE
 
 	nodeState, exists := g.Node(nodeID)
 	if !exists || nodeState.Status != StatusRunning {
-		// Already canceled while in-flight; clean up worktree if any.
 		r.mu.Unlock()
 		if wtPath != "" {
-			_ = r.worktrees.RemoveWorktree(context.Background(), wtPath)
+			r.noteCleanup(dagID, r.worktrees.RemoveWorktree(context.Background(), wtPath))
 		}
 		return
 	}
@@ -450,18 +449,24 @@ func (r *Runtime) finishNode(dagID, nodeID, wtPath string, out NodeOutput, execE
 	milestone := false
 	var eventNote string
 	if execErr != nil {
-		_ = g.FailNode(nodeID, out, now)
+		if err := g.FailNode(nodeID, out, now); err != nil {
+			eventNote = err.Error()
+		} else {
+			eventNote = fmt.Sprintf("DAG %q (%s): node %q failed: %s", g.Name, g.ID, nodeID, firstLine(out.Error))
+		}
 		milestone = true
-		eventNote = fmt.Sprintf("DAG %q (%s): node %q failed: %s", g.Name, g.ID, nodeID, firstLine(out.Error))
 		if wtPath != "" {
-			go func() { _ = r.worktrees.RemoveWorktree(context.Background(), wtPath) }()
+			path := wtPath
+			go func() {
+				r.noteCleanup(dagID, r.worktrees.RemoveWorktree(context.Background(), path))
+			}()
 		}
-	} else {
-		_ = g.CompleteNode(nodeID, out, now)
-		if nodeState.Spec.Notify {
-			milestone = true
-			eventNote = fmt.Sprintf("DAG %q (%s): node %q completed.", g.Name, g.ID, nodeID)
-		}
+	} else if err := g.CompleteNode(nodeID, out, now); err != nil {
+		milestone = true
+		eventNote = err.Error()
+	} else if nodeState.Spec.Notify {
+		milestone = true
+		eventNote = fmt.Sprintf("DAG %q (%s): node %q completed.", g.Name, g.ID, nodeID)
 	}
 
 	r.scheduleLocked(g)
@@ -483,8 +488,11 @@ func (r *Runtime) finishNode(dagID, nodeID, wtPath string, out NodeOutput, execE
 	r.mu.Unlock()
 
 	if shouldAutoApply {
-		applyErr := r.worktrees.AutoApply(r.ctx, applyBase, applyCommits)
+		applyErr, cleanupErr := r.worktrees.AutoApply(r.ctx, applyBase, applyCommits)
 		r.mu.Lock()
+		if cleanupErr != nil {
+			g.recordCleanup(cleanupErr)
+		}
 		if applyErr != nil {
 			g.ApplyError = applyErr.Error()
 			eventNote = fmt.Sprintf("DAG %q (%s) completed, but auto-apply hit a conflict: %s", g.Name, g.ID, applyErr.Error())
@@ -492,14 +500,21 @@ func (r *Runtime) finishNode(dagID, nodeID, wtPath string, out NodeOutput, execE
 			g.Applied = true
 			eventNote = fmt.Sprintf("DAG %q (%s) completed cleanly and auto-applied changes.", g.Name, g.ID)
 			for _, p := range cleanupPaths {
-				_ = r.worktrees.RemoveWorktree(context.Background(), p)
+				if err := r.worktrees.RemoveWorktree(context.Background(), p); err != nil {
+					g.recordCleanup(err)
+				}
 			}
+		}
+		if g.CleanupError != "" {
+			eventNote += " Worktree cleanup failed: " + g.CleanupError
 		}
 		g.touch(time.Now())
 		snap := g.Snapshot()
 		r.broadcastLocked(snap, true)
 		r.mu.Unlock()
-		r.notifySupervisor(snap, eventNote)
+		if err := r.notifySupervisor(snap, eventNote); err != nil {
+			r.noteCleanup(snap.ID, fmt.Errorf("notify supervisor: %w", err))
+		}
 		return
 	}
 
@@ -515,7 +530,9 @@ func (r *Runtime) finishNode(dagID, nodeID, wtPath string, out NodeOutput, execE
 	r.mu.Unlock()
 
 	if milestone && eventNote != "" {
-		r.notifySupervisor(snap, eventNote)
+		if err := r.notifySupervisor(snap, eventNote); err != nil {
+			r.noteCleanup(snap.ID, fmt.Errorf("notify supervisor: %w", err))
+		}
 	}
 }
 
@@ -539,19 +556,33 @@ func (r *Runtime) broadcastLocked(snap Snapshot, milestone bool) {
 	}
 }
 
-func (r *Runtime) notifySupervisor(snap Snapshot, summary string) {
-	if r.inbox == nil {
+func (r *Runtime) noteCleanup(dagID string, err error) {
+	if err == nil {
 		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g, ok := r.graphs[dagID]
+	if !ok {
+		return
+	}
+	g.recordCleanup(err)
+	g.touch(time.Now())
+}
+
+func (r *Runtime) notifySupervisor(snap Snapshot, summary string) error {
+	if r.inbox == nil {
+		return nil
 	}
 	msg := fmt.Sprintf("[DAG event] %s\nUse `DAG` with action=\"status\" and dag_id=%q for details.", summary, snap.ID)
 	payload, err := json.Marshal(msg)
 	if err != nil {
-		return
+		return err
 	}
 	eventID := inbox.ID("dag:" + snap.ID + ":gen:" + strconv.FormatUint(snap.Generation, 10))
 	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
 	defer cancel()
-	_ = r.inbox.Submit(ctx, inbox.Input{
+	return r.inbox.Submit(ctx, inbox.Input{
 		ID:      eventID,
 		Kind:    inbox.InputExternal,
 		Payload: payload,

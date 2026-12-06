@@ -79,8 +79,8 @@ func TestWorktreeCapturesWIPAndAutoAppliesParallelBranches(t *testing.T) {
 	}
 
 	// AutoApply merges both disjoint terminal commits onto the main workspace.
-	if err := mgr.AutoApply(ctx, base, []string{shaA, shaB}); err != nil {
-		t.Fatalf("AutoApply: %v", err)
+	if err, cleanup := mgr.AutoApply(ctx, base, []string{shaA, shaB}); err != nil || cleanup != nil {
+		t.Fatalf("AutoApply: %v (cleanup %v)", err, cleanup)
 	}
 	if data, err := os.ReadFile(filepath.Join(repo, "a.txt")); err != nil || string(data) != "from a\n" {
 		t.Fatalf("a.txt not applied: %q, %v", string(data), err)
@@ -93,8 +93,12 @@ func TestWorktreeCapturesWIPAndAutoAppliesParallelBranches(t *testing.T) {
 		t.Fatalf("base.txt WIP lost: %q, %v", string(data), err)
 	}
 
-	_ = mgr.RemoveWorktree(ctx, wtA)
-	_ = mgr.RemoveWorktree(ctx, wtB)
+	if err := mgr.RemoveWorktree(ctx, wtA); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.RemoveWorktree(ctx, wtB); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWorktreeAutoApplyDetectsConflictSafely(t *testing.T) {
@@ -109,7 +113,11 @@ func TestWorktreeAutoApplyDetectsConflictSafely(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = mgr.RemoveWorktree(ctx, wt) }()
+	defer func() {
+		if err := mgr.RemoveWorktree(ctx, wt); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := os.WriteFile(filepath.Join(wt, "base.txt"), []byte("agent change\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -122,14 +130,45 @@ func TestWorktreeAutoApplyDetectsConflictSafely(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("user concurrent edit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = mgr.AutoApply(ctx, base, []string{sha})
+	err, cleanupErr := mgr.AutoApply(ctx, base, []string{sha})
+	if cleanupErr != nil {
+		t.Fatal(cleanupErr)
+	}
 	var conflictErr *ApplyConflictError
 	if !errors.As(err, &conflictErr) {
 		t.Fatalf("expected ApplyConflictError, got %v", err)
 	}
 	// Main workspace must not be clobbered.
-	data, _ := os.ReadFile(filepath.Join(repo, "base.txt"))
+	data, err := os.ReadFile(filepath.Join(repo, "base.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(data) != "user concurrent edit\n" {
 		t.Fatalf("workspace was modified on conflict: %q", string(data))
+	}
+}
+
+func TestCommitWorktreeReportsDiffFailure(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	mgr := NewWorktreeManager(repo, filepath.Join(t.TempDir(), "wt"))
+	base, err := mgr.CaptureBase(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, _, err := mgr.CreateWorktree(ctx, "dag", "n", base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := mgr.RemoveWorktree(ctx, wt); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.WriteFile(filepath.Join(wt, "n.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := mgr.CommitWorktree(ctx, wt, strings.Repeat("ab", 20), "change"); err == nil {
+		t.Fatal("diff against an unknown base commit succeeded")
 	}
 }
