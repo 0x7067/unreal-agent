@@ -1,5 +1,6 @@
-From 2e60f53c4aecb55e1b3b706207d43973c5c17296 Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 2b025e655f458d9786b62d0025c04f86d1704b96 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
+ <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] maintenance: add upstream patch series tooling
 

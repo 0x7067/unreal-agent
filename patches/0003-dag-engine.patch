@@ -1,10 +1,10 @@
-From 151a5d817f0de925d7098c2b88cd2e2787bdece9 Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 78a12e8eeb4e5ebdbbeb12362f494afb942626bb Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
+ <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] dag: add async-first DAG task decomposition engine
 
 Adds the pure DAG reducer, git worktree isolation with auto-apply, agent/shell node executors, async supervisor runtime, and RemoteJobHandler/Registry wrapper. Additive: no upstream harness file is touched.
-
 ---
  cmd/internal/dag/graph.go         | 796 ++++++++++++++++++++++++++++++
  cmd/internal/dag/graph_test.go    | 166 +++++++

@@ -1,11 +1,11 @@
-From 63bcd295078c74913f4d51e1ba52244c49dcefdf Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 8856253b91e9ae4251586c1eda9162e64f3f88e6 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
+ <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] formal: add Bend models, source-linked contracts, and proof
  tooling
 
 Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the restricted Go predicates and generated API enums. Additive: no upstream file is touched.
-
 ---
  LAWS.bend                                     |    16 +
  PROOF.bend                                    |    17 +
@@ -7336,7 +7336,7 @@ index 0000000..c16c7be
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coverage.json b/tools/formal/models/coverage.json
 new file mode 100644
-index 0000000..ca717ed
+index 0000000..e81e1c0
 --- /dev/null
 +++ b/tools/formal/models/coverage.json
 @@ -0,0 +1,389 @@
@@ -7496,7 +7496,7 @@ index 0000000..ca717ed
 +    "cmd/unreal-agent-tui": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "7d5e06b6eb16e9ca0ffee6bb1541d3bf3aec948a01544aeac0884c3b31ca152d",
++      "source_sha256": "982ae29038752308d95c79eaf0532a9a2f63aba40c124b81e89dbe8953ba39ef",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "cmd/unreal-agent-tui/internal/filesearch": {

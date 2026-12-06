@@ -1,5 +1,6 @@
-From 8d341dbc5b1ebf7efe718d272f5390caac20dd43 Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 2082a8931d3d683aca967f502d152d6c2f1639d9 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
+ <21346846+0x7067@users.noreply.github.com>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] review: add the automated code review pipeline
 
