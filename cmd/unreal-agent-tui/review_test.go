@@ -204,6 +204,39 @@ func TestReviewCancelAndDuplicateRun(t *testing.T) {
 	}
 }
 
+func TestReviewKeepsQuotedArguments(t *testing.T) {
+	m := reviewTestModel(t, "success")
+	cmd := m.startReview("--workspace '/work tree'")
+	if m.reviewing == nil {
+		t.Fatalf("review did not start: %+v", m.lines)
+	}
+	msg := waitReview(t, &m, cmd)
+	if msg.err != nil {
+		t.Fatalf("review failed: %v %s", msg.err, msg.stderr)
+	}
+	raw, err := os.ReadFile(m.review.out + ".args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args []string
+	if err := json.Unmarshal(raw, &args); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "/work tree") || slices.Contains(args, "'/work") || slices.Contains(args, "tree'") {
+		t.Fatalf("quoted workspace was split: %q", args)
+	}
+}
+
+func TestReviewRejectsUnterminatedQuote(t *testing.T) {
+	m := reviewTestModel(t, "success")
+	if m.startReview("--workspace '/work tree") != nil || m.reviewing != nil {
+		t.Fatal("review started with an open quote")
+	}
+	if len(m.lines) == 0 || !strings.Contains(m.lines[len(m.lines)-1].text, "unterminated quote") {
+		t.Fatalf("open quote not reported: %+v", m.lines)
+	}
+}
+
 func TestReviewRejectsOutOverride(t *testing.T) {
 	for _, arg := range []string{"--out /tmp/other", "--out=/tmp/other", "-out /tmp/other"} {
 		m := reviewTestModel(t, "success")
