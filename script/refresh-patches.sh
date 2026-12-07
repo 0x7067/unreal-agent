@@ -4,6 +4,12 @@
 # Invariant enforced by script/verify-upstream.sh:
 #   apply(script/upstream-pin, patches/*.patch) == FORK_REF (ignoring patches/)
 #
+# The series is a pure function of that pair. Regenerating an unchanged
+# FORK_REF rewrites each patches/*.patch byte-for-byte: pinned author and
+# date, no hooks, and format-patch options that ignore local git config.
+# Text diffs omit index lines. Binary diffs keep full blob ids, because
+# git apply rejects a binary delta that has none.
+#
 # The series is ordered and split into buckets so that a rebase conflict is
 # isolated to the bucket that owns the file. Add changed paths to a bucket here
 # when you add new work; the script refuses to run if any changed path is not
@@ -13,16 +19,53 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-FORK_REF=${FORK_REF:-main}
+# Resolved to a commit now. Inside the pin worktree, HEAD is the pin, not the fork.
+requested_ref=${FORK_REF:-HEAD}
+FORK_REF=$(git rev-parse --verify "${requested_ref}^{commit}") || {
+	printf 'refresh-patches: fork ref %s does not exist\n' "$requested_ref" >&2
+	exit 1
+}
 
 die() { printf 'refresh-patches: %s\n' "$*" >&2; exit 1; }
+
+# Text diffs do not need index lines, and abbreviated blob ids grow with the
+# object store. A binary delta is not a patch git apply will accept without
+# the index line, so those lines stay. --full-index makes them 40 hex digits.
+strip_text_index_lines() {
+	awk '
+		function is_index(line) {
+			return line ~ /^index [0-9a-f][0-9a-f]*\.\.[0-9a-f][0-9a-f]*/
+		}
+		NR == 1 { prev = $0; next }
+		{
+			if (is_index(prev) && $0 !~ /^GIT binary patch$/)
+				prev = $0
+			else {
+				print prev
+				prev = $0
+			}
+		}
+		END { if (NR) print prev }
+	'
+}
+
+# Command-line -c wins over repo config. Ambient GIT_CONFIG_* injections do not.
+without_injected_config() {
+	local n=${GIT_CONFIG_COUNT:-0} i=0 args=()
+	if [ "$n" -gt 0 ]; then
+		args+=(-u GIT_CONFIG_COUNT)
+		while [ "$i" -lt "$n" ]; do
+			args+=(-u "GIT_CONFIG_KEY_$i" -u "GIT_CONFIG_VALUE_$i")
+			i=$((i + 1))
+		done
+	fi
+	env "${args[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$@"
+}
 
 pin=$(tr -d '[:space:]' < script/upstream-pin)
 [ -n "$pin" ] || die "script/upstream-pin is empty"
 git cat-file -e "${pin}^{commit}" 2>/dev/null ||
 	die "pinned commit $pin is not in this repository; run: git fetch upstream --tags"
-git rev-parse --verify "${FORK_REF}^{commit}" >/dev/null 2>&1 ||
-	die "fork ref $FORK_REF does not exist"
 
 if ! git diff --quiet || ! git diff --cached --quiet; then
 	die "working tree has staged or unstaged changes; commit them first"
@@ -136,7 +179,7 @@ git worktree add --detach "$tmp/tree" "$pin" >/dev/null
 
 # Fixed to the pinned base so repeated refreshes are byte-stable.
 date=$(git show -s --format=%cI "$pin")
-mkdir -p "$root/patches"
+mkdir -p "$root/patches" "$tmp/hooks"
 rm -f "$root/patches"/*.patch
 
 (
@@ -161,10 +204,49 @@ rm -f "$root/patches"/*.patch
 			continue
 		fi
 		message_for "$name" >"$tmp/message"
-		GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date \
-			git commit -q --no-verify -F "$tmp/message"
-		git format-patch -1 HEAD --stdout --no-signature >"$root/patches/$name.patch"
+		# --no-verify does not skip prepare-commit-msg, which would append a
+		# machine-specific trailer and change every patch. The empty hooks
+		# path is the whole disable. Identity and the diff algorithm are pinned
+		# so a local user.name or diff.algorithm cannot move hunk line numbers.
+		LC_ALL=C \
+			GIT_AUTHOR_NAME=unreal-agent \
+			GIT_AUTHOR_EMAIL=fork@unreal-agent.invalid \
+			GIT_COMMITTER_NAME=unreal-agent \
+			GIT_COMMITTER_EMAIL=fork@unreal-agent.invalid \
+			GIT_AUTHOR_DATE="$date" \
+			GIT_COMMITTER_DATE="$date" \
+			git -c core.hooksPath="$tmp/hooks" -c commit.gpgsign=false \
+			commit -q --no-verify --no-gpg-sign -F "$tmp/message"
+		# -c overrides repo and global config. Clearing GIT_CONFIG_* drops
+		# ambient injections (this environment sets core.quotePath that way).
+		# --no-signoff is required: format.signOff appends the current
+		# committer and --no-signature does not disable it.
+		without_injected_config LC_ALL=C git \
+			-c diff.algorithm=myers \
+			-c diff.context=3 \
+			-c diff.renames=false \
+			-c diff.mnemonicPrefix=false \
+			-c diff.noprefix=false \
+			-c diff.suppressBlankEmpty=false \
+			-c diff.indentHeuristic=true \
+			-c diff.srcPrefix=a/ \
+			-c diff.dstPrefix=b/ \
+			-c diff.external= \
+			-c core.quotePath=false \
+			-c format.signOff=false \
+			-c format.subjectPrefix=PATCH \
+			-c format.numbered=false \
+			-c format.from=false \
+			-c format.notes= \
+			-c format.encodeEmailHeaders=false \
+			-c format.useAutoBase=false \
+			-c format.signature= \
+			format-patch -1 HEAD --stdout --full-index \
+			--no-signature --zero-commit --no-base \
+			--no-signoff --no-numbered --subject-prefix=PATCH \
+			--no-force-in-body-from \
+			| strip_text_index_lines >"$root/patches/$name.patch"
 	done
 )
 
-printf 'refresh-patches: wrote %s patch file(s) from %s\n' "$(ls -1 "$root/patches"/*.patch 2>/dev/null | wc -l | tr -d ' ')" "$FORK_REF"
+printf 'refresh-patches: wrote %s patch file(s) from %s (%s)\n' "$(ls -1 "$root/patches"/*.patch 2>/dev/null | wc -l | tr -d ' ')" "$requested_ref" "$FORK_REF"

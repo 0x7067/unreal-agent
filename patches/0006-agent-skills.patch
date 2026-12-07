@@ -1,5 +1,5 @@
-From e3f9aa5dc9b4b32f030b03104c79b88cd529aa36 Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] agent skills: add TUI verification scripts
 
@@ -13,7 +13,6 @@ Adds the agent-facing scripts used to drive and inspect the TUI during verificat
 
 diff --git a/.claude/skills/verify-unreal-agent-tui/scripts/fake_model.py b/.claude/skills/verify-unreal-agent-tui/scripts/fake_model.py
 new file mode 100644
-index 0000000..f66d18a
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-agent-tui/scripts/fake_model.py
 @@ -0,0 +1,54 @@
@@ -73,7 +72,6 @@ index 0000000..f66d18a
 +ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 diff --git a/.claude/skills/verify-unreal-agent-tui/scripts/tui.sh b/.claude/skills/verify-unreal-agent-tui/scripts/tui.sh
 new file mode 100755
-index 0000000..3b544b2
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-agent-tui/scripts/tui.sh
 @@ -0,0 +1,56 @@
