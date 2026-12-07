@@ -7542,7 +7542,7 @@ new file mode 100644
 +      "status": "unproved",
 +      "models": [],
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
-+      "source_sha256": "15f61bf467c2230c271bffd6b8a846e1f70c002ccab6061f326143509b99fb18"
++      "source_sha256": "57ebbd6627e9a7d29aaa6d9e725297449f8592df9f842bdb1d674bc33e759fa0"
 +    },
 +    "harness/llm/clients/ollama": {
 +      "status": "unproved",
@@ -7577,13 +7577,13 @@ new file mode 100644
 +    "harness/llm/messagesapi": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "f39fa664f71c625e2736b7fb26e6d12672f286c40f6b16bf78fe1d26bea50b70",
++      "source_sha256": "9fc924aa937b0f0f818caf8acfdad2e9a238d303406d60fb85d0b534c8a49721",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "harness/llm/responsesapi": {
 +      "status": "unproved",
 +      "models": [],
-+      "source_sha256": "31a7245bd741990ecf486d6dc43594b34eaf5d9ba6daa0dcedb33ebdb49c9ecb",
++      "source_sha256": "97e1c9311adaf3e40bfbdab2c257050d259d002a23018acb0a3a5b8c73d6ea6b",
 +      "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
 +    },
 +    "harness/operation": {

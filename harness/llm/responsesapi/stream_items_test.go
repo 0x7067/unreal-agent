@@ -1,6 +1,7 @@
 package responsesapi
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -25,7 +26,7 @@ func TestCollectedItemsFallback(t *testing.T) {
 				body  string
 			}{{2, fallbackCall}, {0, fallbackReasoning}, {1, fallbackMessage}, {1, fallbackMessage}} {
 				event := fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`, item.index, item.body)
-				if err := state.observe([]byte(event)); err != nil {
+				if err := state.observeWithContext(context.Background(), []byte(event)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -34,7 +35,7 @@ func TestCollectedItemsFallback(t *testing.T) {
 			}
 			const usage = `{"input_tokens":12,"output_tokens":8,"cost":0.25,"vendor_usage":{"tokens":20}}`
 			terminal := `{"id":"r","status":"completed","vendor":"preserved","usage":` + usage + output + `}`
-			if err := state.observe([]byte(`{"type":"response.completed","response":` + terminal + `}`)); err != nil {
+			if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.completed","response":`+terminal+`}`)); err != nil {
 				t.Fatal(err)
 			}
 			body, err := state.unwrap()
@@ -94,11 +95,11 @@ func TestCollectedItemsPreserveTerminalStatus(t *testing.T) {
 		{"failed", `,"error":{"code":"server_error","message":"failed"}`, "", true},
 	} {
 		var state responseState
-		if err := state.observe([]byte(`{"type":"response.output_item.done","output_index":0,"item":` + fallbackMessage + `}`)); err != nil {
+		if err := state.observeWithContext(context.Background(), []byte(`{"type":"response.output_item.done","output_index":0,"item":`+fallbackMessage+`}`)); err != nil {
 			t.Fatal(err)
 		}
 		terminal := fmt.Sprintf(`{"type":"response.%s","response":{"id":"r","status":%q,"output":[]%s}}`, test.status, test.status, test.extra)
-		if err := state.observe([]byte(terminal)); err != nil {
+		if err := state.observeWithContext(context.Background(), []byte(terminal)); err != nil {
 			t.Fatal(err)
 		}
 		body, err := state.unwrap()
