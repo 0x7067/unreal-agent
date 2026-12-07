@@ -104,35 +104,37 @@ type NodeState struct {
 }
 
 type Snapshot struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Status      DAGStatus   `json:"status"`
-	Concurrency int         `json:"concurrency"`
-	AutoApply   bool        `json:"auto_apply"`
-	Paused      bool        `json:"paused"`
-	Applied     bool        `json:"applied,omitempty"`
-	ApplyError  string      `json:"apply_error,omitempty"`
-	BaseCommit  string      `json:"base_commit,omitempty"`
-	Generation  uint64      `json:"generation"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	Nodes       []NodeState `json:"nodes"`
-	Layers      [][]string  `json:"layers"`
+	ID           string      `json:"id"`
+	Name         string      `json:"name"`
+	Status       DAGStatus   `json:"status"`
+	Concurrency  int         `json:"concurrency"`
+	AutoApply    bool        `json:"auto_apply"`
+	Paused       bool        `json:"paused"`
+	Applied      bool        `json:"applied,omitempty"`
+	ApplyError   string      `json:"apply_error,omitempty"`
+	CleanupError string      `json:"cleanup_error,omitempty"`
+	BaseCommit   string      `json:"base_commit,omitempty"`
+	Generation   uint64      `json:"generation"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+	Nodes        []NodeState `json:"nodes"`
+	Layers       [][]string  `json:"layers"`
 }
 
 type Graph struct {
-	ID          string
-	Name        string
-	Status      DAGStatus
-	Concurrency int
-	AutoApply   bool
-	Paused      bool
-	Applied     bool
-	ApplyError  string
-	BaseCommit  string
-	Generation  uint64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID           string
+	Name         string
+	Status       DAGStatus
+	Concurrency  int
+	AutoApply    bool
+	Paused       bool
+	Applied      bool
+	ApplyError   string
+	CleanupError string
+	BaseCommit   string
+	Generation   uint64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 
 	nodes map[string]*NodeState
 	order []string
@@ -693,20 +695,21 @@ func (g *Graph) Snapshot() Snapshot {
 		nodes = append(nodes, cloneNodeState(*g.nodes[id]))
 	}
 	return Snapshot{
-		ID:          g.ID,
-		Name:        g.Name,
-		Status:      g.Status,
-		Concurrency: g.Concurrency,
-		AutoApply:   g.AutoApply,
-		Paused:      g.Paused,
-		Applied:     g.Applied,
-		ApplyError:  g.ApplyError,
-		BaseCommit:  g.BaseCommit,
-		Generation:  g.Generation,
-		CreatedAt:   g.CreatedAt,
-		UpdatedAt:   g.UpdatedAt,
-		Nodes:       nodes,
-		Layers:      g.TopologicalLayers(),
+		ID:           g.ID,
+		Name:         g.Name,
+		Status:       g.Status,
+		Concurrency:  g.Concurrency,
+		AutoApply:    g.AutoApply,
+		Paused:       g.Paused,
+		Applied:      g.Applied,
+		ApplyError:   g.ApplyError,
+		CleanupError: g.CleanupError,
+		BaseCommit:   g.BaseCommit,
+		Generation:   g.Generation,
+		CreatedAt:    g.CreatedAt,
+		UpdatedAt:    g.UpdatedAt,
+		Nodes:        nodes,
+		Layers:       g.TopologicalLayers(),
 	}
 }
 
@@ -762,6 +765,16 @@ func (g *Graph) descendants(root string) []string {
 func (g *Graph) touch(now time.Time) {
 	g.Generation++
 	g.UpdatedAt = now
+}
+
+func (g *Graph) recordCleanup(err error) {
+	if err == nil {
+		return
+	}
+	if g.CleanupError != "" {
+		g.CleanupError += "; "
+	}
+	g.CleanupError += err.Error()
 }
 
 func cloneNodeState(n NodeState) NodeState {

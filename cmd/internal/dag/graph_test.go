@@ -100,8 +100,12 @@ func TestGraphFailSkipRetryAndAmend(t *testing.T) {
 	}
 
 	// Complete a and amend graph to add c depending on b.
-	_ = g.StartNode("a", "/tmp/wt-a", now.Add(3*time.Second))
-	_ = g.CompleteNode("a", NodeOutput{Summary: "edited a", Commit: "sha-a"}, now.Add(4*time.Second))
+	if err := g.StartNode("a", "/tmp/wt-a", now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CompleteNode("a", NodeOutput{Summary: "edited a", Commit: "sha-a"}, now.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if err := g.Amend([]NodeSpec{
 		{ID: "c", Kind: KindShell, DependsOn: []string{"b"}, Command: "echo done"},
 	}, now.Add(5*time.Second)); err != nil {
@@ -131,11 +135,21 @@ func TestGraphCancelCascadesAndTerminalCommits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGraph: %v", err)
 	}
-	_ = g.StartNode("a", "", now)
-	_ = g.StartNode("c", "", now)
-	_ = g.CompleteNode("a", NodeOutput{Commit: "sha-a"}, now)
-	_ = g.StartNode("b", "", now)
-	_ = g.CompleteNode("b", NodeOutput{Commit: "sha-b"}, now)
+	if err := g.StartNode("a", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.StartNode("c", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CompleteNode("a", NodeOutput{Commit: "sha-a"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.StartNode("b", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CompleteNode("b", NodeOutput{Commit: "sha-b"}, now); err != nil {
+		t.Fatal(err)
+	}
 
 	stopped, err := g.CancelNode("c", "user canceled", now)
 	if err != nil {

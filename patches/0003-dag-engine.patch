@@ -5,16 +5,16 @@ Subject: [PATCH] dag: add async-first DAG task decomposition engine
 
 Adds the pure DAG reducer, git worktree isolation with auto-apply, agent/shell node executors, async supervisor runtime, and RemoteJobHandler/Registry wrapper. Additive: no upstream harness file is touched.
 ---
- cmd/internal/dag/graph.go         | 783 ++++++++++++++++++++++++++++++
- cmd/internal/dag/graph_test.go    | 152 ++++++
- cmd/internal/dag/runner.go        | 374 ++++++++++++++
- cmd/internal/dag/runtime.go       | 578 ++++++++++++++++++++++
- cmd/internal/dag/runtime_test.go  | 165 +++++++
+ cmd/internal/dag/graph.go         | 796 ++++++++++++++++++++++++++++++
+ cmd/internal/dag/graph_test.go    | 166 +++++++
+ cmd/internal/dag/runner.go        | 399 +++++++++++++++
+ cmd/internal/dag/runtime.go       | 609 +++++++++++++++++++++++
+ cmd/internal/dag/runtime_test.go  | 181 +++++++
  cmd/internal/dag/tool.go          | 375 ++++++++++++++
  cmd/internal/dag/tool_test.go     | 107 ++++
- cmd/internal/dag/worktree.go      | 306 ++++++++++++
- cmd/internal/dag/worktree_test.go | 135 ++++++
- 9 files changed, 2975 insertions(+)
+ cmd/internal/dag/worktree.go      | 335 +++++++++++++
+ cmd/internal/dag/worktree_test.go | 174 +++++++
+ 9 files changed, 3142 insertions(+)
  create mode 100644 cmd/internal/dag/graph.go
  create mode 100644 cmd/internal/dag/graph_test.go
  create mode 100644 cmd/internal/dag/runner.go
@@ -29,7 +29,7 @@ diff --git a/cmd/internal/dag/graph.go b/cmd/internal/dag/graph.go
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/graph.go
-@@ -0,0 +1,783 @@
+@@ -0,0 +1,796 @@
 +// Package dag implements an async-first directed acyclic graph (DAG) task
 +// decomposition engine with git worktree isolation and supervisor controls.
 +package dag
@@ -136,35 +136,37 @@ new file mode 100644
 +}
 +
 +type Snapshot struct {
-+	ID          string      `json:"id"`
-+	Name        string      `json:"name"`
-+	Status      DAGStatus   `json:"status"`
-+	Concurrency int         `json:"concurrency"`
-+	AutoApply   bool        `json:"auto_apply"`
-+	Paused      bool        `json:"paused"`
-+	Applied     bool        `json:"applied,omitempty"`
-+	ApplyError  string      `json:"apply_error,omitempty"`
-+	BaseCommit  string      `json:"base_commit,omitempty"`
-+	Generation  uint64      `json:"generation"`
-+	CreatedAt   time.Time   `json:"created_at"`
-+	UpdatedAt   time.Time   `json:"updated_at"`
-+	Nodes       []NodeState `json:"nodes"`
-+	Layers      [][]string  `json:"layers"`
++	ID           string      `json:"id"`
++	Name         string      `json:"name"`
++	Status       DAGStatus   `json:"status"`
++	Concurrency  int         `json:"concurrency"`
++	AutoApply    bool        `json:"auto_apply"`
++	Paused       bool        `json:"paused"`
++	Applied      bool        `json:"applied,omitempty"`
++	ApplyError   string      `json:"apply_error,omitempty"`
++	CleanupError string      `json:"cleanup_error,omitempty"`
++	BaseCommit   string      `json:"base_commit,omitempty"`
++	Generation   uint64      `json:"generation"`
++	CreatedAt    time.Time   `json:"created_at"`
++	UpdatedAt    time.Time   `json:"updated_at"`
++	Nodes        []NodeState `json:"nodes"`
++	Layers       [][]string  `json:"layers"`
 +}
 +
 +type Graph struct {
-+	ID          string
-+	Name        string
-+	Status      DAGStatus
-+	Concurrency int
-+	AutoApply   bool
-+	Paused      bool
-+	Applied     bool
-+	ApplyError  string
-+	BaseCommit  string
-+	Generation  uint64
-+	CreatedAt   time.Time
-+	UpdatedAt   time.Time
++	ID           string
++	Name         string
++	Status       DAGStatus
++	Concurrency  int
++	AutoApply    bool
++	Paused       bool
++	Applied      bool
++	ApplyError   string
++	CleanupError string
++	BaseCommit   string
++	Generation   uint64
++	CreatedAt    time.Time
++	UpdatedAt    time.Time
 +
 +	nodes map[string]*NodeState
 +	order []string
@@ -725,20 +727,21 @@ new file mode 100644
 +		nodes = append(nodes, cloneNodeState(*g.nodes[id]))
 +	}
 +	return Snapshot{
-+		ID:          g.ID,
-+		Name:        g.Name,
-+		Status:      g.Status,
-+		Concurrency: g.Concurrency,
-+		AutoApply:   g.AutoApply,
-+		Paused:      g.Paused,
-+		Applied:     g.Applied,
-+		ApplyError:  g.ApplyError,
-+		BaseCommit:  g.BaseCommit,
-+		Generation:  g.Generation,
-+		CreatedAt:   g.CreatedAt,
-+		UpdatedAt:   g.UpdatedAt,
-+		Nodes:       nodes,
-+		Layers:      g.TopologicalLayers(),
++		ID:           g.ID,
++		Name:         g.Name,
++		Status:       g.Status,
++		Concurrency:  g.Concurrency,
++		AutoApply:    g.AutoApply,
++		Paused:       g.Paused,
++		Applied:      g.Applied,
++		ApplyError:   g.ApplyError,
++		CleanupError: g.CleanupError,
++		BaseCommit:   g.BaseCommit,
++		Generation:   g.Generation,
++		CreatedAt:    g.CreatedAt,
++		UpdatedAt:    g.UpdatedAt,
++		Nodes:        nodes,
++		Layers:       g.TopologicalLayers(),
 +	}
 +}
 +
@@ -796,6 +799,16 @@ new file mode 100644
 +	g.UpdatedAt = now
 +}
 +
++func (g *Graph) recordCleanup(err error) {
++	if err == nil {
++		return
++	}
++	if g.CleanupError != "" {
++		g.CleanupError += "; "
++	}
++	g.CleanupError += err.Error()
++}
++
 +func cloneNodeState(n NodeState) NodeState {
 +	n.Spec.DependsOn = slices.Clone(n.Spec.DependsOn)
 +	n.Spec.Tools = slices.Clone(n.Spec.Tools)
@@ -817,7 +830,7 @@ diff --git a/cmd/internal/dag/graph_test.go b/cmd/internal/dag/graph_test.go
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/graph_test.go
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,166 @@
 +package dag
 +
 +import (
@@ -920,8 +933,12 @@ new file mode 100644
 +	}
 +
 +	// Complete a and amend graph to add c depending on b.
-+	_ = g.StartNode("a", "/tmp/wt-a", now.Add(3*time.Second))
-+	_ = g.CompleteNode("a", NodeOutput{Summary: "edited a", Commit: "sha-a"}, now.Add(4*time.Second))
++	if err := g.StartNode("a", "/tmp/wt-a", now.Add(3*time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	if err := g.CompleteNode("a", NodeOutput{Summary: "edited a", Commit: "sha-a"}, now.Add(4*time.Second)); err != nil {
++		t.Fatal(err)
++	}
 +	if err := g.Amend([]NodeSpec{
 +		{ID: "c", Kind: KindShell, DependsOn: []string{"b"}, Command: "echo done"},
 +	}, now.Add(5*time.Second)); err != nil {
@@ -951,11 +968,21 @@ new file mode 100644
 +	if err != nil {
 +		t.Fatalf("NewGraph: %v", err)
 +	}
-+	_ = g.StartNode("a", "", now)
-+	_ = g.StartNode("c", "", now)
-+	_ = g.CompleteNode("a", NodeOutput{Commit: "sha-a"}, now)
-+	_ = g.StartNode("b", "", now)
-+	_ = g.CompleteNode("b", NodeOutput{Commit: "sha-b"}, now)
++	if err := g.StartNode("a", "", now); err != nil {
++		t.Fatal(err)
++	}
++	if err := g.StartNode("c", "", now); err != nil {
++		t.Fatal(err)
++	}
++	if err := g.CompleteNode("a", NodeOutput{Commit: "sha-a"}, now); err != nil {
++		t.Fatal(err)
++	}
++	if err := g.StartNode("b", "", now); err != nil {
++		t.Fatal(err)
++	}
++	if err := g.CompleteNode("b", NodeOutput{Commit: "sha-b"}, now); err != nil {
++		t.Fatal(err)
++	}
 +
 +	stopped, err := g.CancelNode("c", "user canceled", now)
 +	if err != nil {
@@ -974,7 +1001,7 @@ diff --git a/cmd/internal/dag/runner.go b/cmd/internal/dag/runner.go
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/runner.go
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,399 @@
 +package dag
 +
 +import (
@@ -1077,10 +1104,12 @@ new file mode 100644
 +
 +	raw := buf.String()
 +	outputPath := ""
++	var writeErr error
 +	if req.OutputDir != "" {
-+		_ = os.MkdirAll(req.OutputDir, 0o700)
-+		outputPath = filepath.Join(req.OutputDir, sanitizePathPart(req.Node.ID)+".log")
-+		_ = os.WriteFile(outputPath, []byte(raw), 0o600)
++		if writeErr = os.MkdirAll(req.OutputDir, 0o700); writeErr == nil {
++			outputPath = filepath.Join(req.OutputDir, sanitizePathPart(req.Node.ID)+".log")
++			writeErr = os.WriteFile(outputPath, []byte(raw), 0o600)
++		}
 +	}
 +
 +	out := NodeOutput{
@@ -1090,7 +1119,11 @@ new file mode 100644
 +	}
 +	if err != nil {
 +		out.Error = fmt.Sprintf("command exited with code %d: %v", exitCode, err)
-+		return out, err
++		return out, errors.Join(err, writeErr)
++	}
++	if writeErr != nil {
++		out.Error = writeErr.Error()
++		return out, writeErr
 +	}
 +	return out, nil
 +}
@@ -1158,7 +1191,9 @@ new file mode 100644
 +		ViewImage: viewimage.New(viewimage.Config{Directory: req.WorkDir}),
 +	}, enabled...)
 +	for _, skill := range e.cfg.Skills {
-+		_, _ = registry.RegisterSkill(skill)
++		if _, err := registry.RegisterSkill(skill); err != nil {
++			return NodeOutput{Error: err.Error()}, err
++		}
 +	}
 +
 +	builder := contextbuilder.NewBuilder(e.cfg.Skills...)
@@ -1199,6 +1234,7 @@ new file mode 100644
 +	var mu sync.Mutex
 +	var lastMessage string
 +	var modelErr string
++	var stopErr error
 +	stopSubmitted := false
 +
 +	submitStopWhenIdle := func() {
@@ -1211,11 +1247,18 @@ new file mode 100644
 +		mu.Unlock()
 +		payload, err := json.Marshal(inbox.ControlMessage{Mode: inbox.StopWhenIdle, Reason: "dag node finished"})
 +		if err != nil {
++			mu.Lock()
++			stopErr = err
++			mu.Unlock()
 +			return
 +		}
-+		_ = inputs.Submit(runCtx, inbox.Input{
++		if err := inputs.Submit(runCtx, inbox.Input{
 +			ID: inbox.ID(uuid.New().String()), Kind: inbox.InputControl, Payload: payload,
-+		})
++		}); err != nil {
++			mu.Lock()
++			stopErr = err
++			mu.Unlock()
++		}
 +	}
 +
 +	obs := store.AddObserver(func(_ session.ID, item sessionstore.Item) {
@@ -1272,14 +1315,19 @@ new file mode 100644
 +	mu.Lock()
 +	summary := BoundText(strings.TrimSpace(lastMessage), MaxSummaryBytes)
 +	failure := modelErr
++	stopFailure := stopErr
 +	mu.Unlock()
 +
 +	outputPath := filepath.Join(sessionDir, "summary.txt")
-+	_ = os.WriteFile(outputPath, []byte(summary), 0o600)
++	writeErr := os.WriteFile(outputPath, []byte(summary), 0o600)
 +
 +	out := NodeOutput{
 +		Summary:    summary,
 +		OutputPath: outputPath,
++	}
++	if writeErr != nil {
++		out.Error = writeErr.Error()
++		return out, errors.Join(writeErr, runErr)
 +	}
 +	if runErr != nil && !errors.Is(runErr, context.Canceled) {
 +		out.Error = runErr.Error()
@@ -1292,6 +1340,10 @@ new file mode 100644
 +	if failure != "" {
 +		out.Error = failure
 +		return out, errors.New(failure)
++	}
++	if stopFailure != nil {
++		out.Error = stopFailure.Error()
++		return out, stopFailure
 +	}
 +	return out, nil
 +}
@@ -1353,7 +1405,7 @@ diff --git a/cmd/internal/dag/runtime.go b/cmd/internal/dag/runtime.go
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/runtime.go
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,609 @@
 +package dag
 +
 +import (
@@ -1794,10 +1846,9 @@ new file mode 100644
 +
 +	nodeState, exists := g.Node(nodeID)
 +	if !exists || nodeState.Status != StatusRunning {
-+		// Already canceled while in-flight; clean up worktree if any.
 +		r.mu.Unlock()
 +		if wtPath != "" {
-+			_ = r.worktrees.RemoveWorktree(context.Background(), wtPath)
++			r.noteCleanup(dagID, r.worktrees.RemoveWorktree(context.Background(), wtPath))
 +		}
 +		return
 +	}
@@ -1806,18 +1857,24 @@ new file mode 100644
 +	milestone := false
 +	var eventNote string
 +	if execErr != nil {
-+		_ = g.FailNode(nodeID, out, now)
++		if err := g.FailNode(nodeID, out, now); err != nil {
++			eventNote = err.Error()
++		} else {
++			eventNote = fmt.Sprintf("DAG %q (%s): node %q failed: %s", g.Name, g.ID, nodeID, firstLine(out.Error))
++		}
 +		milestone = true
-+		eventNote = fmt.Sprintf("DAG %q (%s): node %q failed: %s", g.Name, g.ID, nodeID, firstLine(out.Error))
 +		if wtPath != "" {
-+			go func() { _ = r.worktrees.RemoveWorktree(context.Background(), wtPath) }()
++			path := wtPath
++			go func() {
++				r.noteCleanup(dagID, r.worktrees.RemoveWorktree(context.Background(), path))
++			}()
 +		}
-+	} else {
-+		_ = g.CompleteNode(nodeID, out, now)
-+		if nodeState.Spec.Notify {
-+			milestone = true
-+			eventNote = fmt.Sprintf("DAG %q (%s): node %q completed.", g.Name, g.ID, nodeID)
-+		}
++	} else if err := g.CompleteNode(nodeID, out, now); err != nil {
++		milestone = true
++		eventNote = err.Error()
++	} else if nodeState.Spec.Notify {
++		milestone = true
++		eventNote = fmt.Sprintf("DAG %q (%s): node %q completed.", g.Name, g.ID, nodeID)
 +	}
 +
 +	r.scheduleLocked(g)
@@ -1839,8 +1896,11 @@ new file mode 100644
 +	r.mu.Unlock()
 +
 +	if shouldAutoApply {
-+		applyErr := r.worktrees.AutoApply(r.ctx, applyBase, applyCommits)
++		applyErr, cleanupErr := r.worktrees.AutoApply(r.ctx, applyBase, applyCommits)
 +		r.mu.Lock()
++		if cleanupErr != nil {
++			g.recordCleanup(cleanupErr)
++		}
 +		if applyErr != nil {
 +			g.ApplyError = applyErr.Error()
 +			eventNote = fmt.Sprintf("DAG %q (%s) completed, but auto-apply hit a conflict: %s", g.Name, g.ID, applyErr.Error())
@@ -1848,14 +1908,21 @@ new file mode 100644
 +			g.Applied = true
 +			eventNote = fmt.Sprintf("DAG %q (%s) completed cleanly and auto-applied changes.", g.Name, g.ID)
 +			for _, p := range cleanupPaths {
-+				_ = r.worktrees.RemoveWorktree(context.Background(), p)
++				if err := r.worktrees.RemoveWorktree(context.Background(), p); err != nil {
++					g.recordCleanup(err)
++				}
 +			}
++		}
++		if g.CleanupError != "" {
++			eventNote += " Worktree cleanup failed: " + g.CleanupError
 +		}
 +		g.touch(time.Now())
 +		snap := g.Snapshot()
 +		r.broadcastLocked(snap, true)
 +		r.mu.Unlock()
-+		r.notifySupervisor(snap, eventNote)
++		if err := r.notifySupervisor(snap, eventNote); err != nil {
++			r.noteCleanup(snap.ID, fmt.Errorf("notify supervisor: %w", err))
++		}
 +		return
 +	}
 +
@@ -1871,7 +1938,9 @@ new file mode 100644
 +	r.mu.Unlock()
 +
 +	if milestone && eventNote != "" {
-+		r.notifySupervisor(snap, eventNote)
++		if err := r.notifySupervisor(snap, eventNote); err != nil {
++			r.noteCleanup(snap.ID, fmt.Errorf("notify supervisor: %w", err))
++		}
 +	}
 +}
 +
@@ -1895,19 +1964,33 @@ new file mode 100644
 +	}
 +}
 +
-+func (r *Runtime) notifySupervisor(snap Snapshot, summary string) {
-+	if r.inbox == nil {
++func (r *Runtime) noteCleanup(dagID string, err error) {
++	if err == nil {
 +		return
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	g, ok := r.graphs[dagID]
++	if !ok {
++		return
++	}
++	g.recordCleanup(err)
++	g.touch(time.Now())
++}
++
++func (r *Runtime) notifySupervisor(snap Snapshot, summary string) error {
++	if r.inbox == nil {
++		return nil
 +	}
 +	msg := fmt.Sprintf("[DAG event] %s\nUse `DAG` with action=\"status\" and dag_id=%q for details.", summary, snap.ID)
 +	payload, err := json.Marshal(msg)
 +	if err != nil {
-+		return
++		return err
 +	}
 +	eventID := inbox.ID("dag:" + snap.ID + ":gen:" + strconv.FormatUint(snap.Generation, 10))
 +	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
 +	defer cancel()
-+	_ = r.inbox.Submit(ctx, inbox.Input{
++	return r.inbox.Submit(ctx, inbox.Input{
 +		ID:      eventID,
 +		Kind:    inbox.InputExternal,
 +		Payload: payload,
@@ -1936,7 +2019,7 @@ diff --git a/cmd/internal/dag/runtime_test.go b/cmd/internal/dag/runtime_test.go
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/runtime_test.go
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,181 @@
 +package dag
 +
 +import (
@@ -2100,6 +2183,22 @@ new file mode 100644
 +	}
 +	if done.Status != DAGCompleted {
 +		t.Fatalf("status after retry = %s, want completed", done.Status)
++	}
++}
++
++func TestShellExecutorReportsOutputWriteFailure(t *testing.T) {
++	dir := t.TempDir()
++	blocker := filepath.Join(dir, "not-a-dir")
++	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	_, err := (ShellExecutor{Shell: "/bin/sh"}).Execute(context.Background(), NodeExecRequest{
++		Node:      NodeSpec{ID: "n", Kind: KindShell, Command: "echo hi"},
++		WorkDir:   dir,
++		OutputDir: filepath.Join(blocker, "child"),
++	})
++	if err == nil {
++		t.Fatal("shell executor ignored a failed output write")
 +	}
 +}
 diff --git a/cmd/internal/dag/tool.go b/cmd/internal/dag/tool.go
@@ -2598,7 +2697,7 @@ diff --git a/cmd/internal/dag/worktree.go b/cmd/internal/dag/worktree.go
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/worktree.go
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,335 @@
 +package dag
 +
 +import (
@@ -2611,6 +2710,7 @@ new file mode 100644
 +	"path/filepath"
 +	"strings"
 +	"sync"
++	"time"
 +)
 +
 +// ApplyConflictError is returned when auto-applying completed worktree commits
@@ -2649,7 +2749,9 @@ new file mode 100644
 +func (m *WorktreeManager) UnlockFallback() { m.fallbackMu.Unlock() }
 +
 +func isGitRepository(dir string) bool {
-+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree")
++	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++	defer cancel()
++	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree")
 +	out, err := cmd.Output()
 +	return err == nil && strings.TrimSpace(string(out)) == "true"
 +}
@@ -2657,7 +2759,7 @@ new file mode 100644
 +// CaptureBase snapshots the current workspace state (HEAD plus any uncommitted
 +// tracked or untracked changes) into a commit SHA without modifying the user's
 +// real index, HEAD, or working tree. Returns "" when not in a git repo.
-+func (m *WorktreeManager) CaptureBase(ctx context.Context) (string, error) {
++func (m *WorktreeManager) CaptureBase(ctx context.Context) (commit string, err error) {
 +	if !m.isGit {
 +		return "", nil
 +	}
@@ -2680,7 +2782,11 @@ new file mode 100644
 +	if err != nil {
 +		return "", err
 +	}
-+	defer func() { _ = os.RemoveAll(tmpIndexDir) }()
++	defer func() {
++		if rmErr := os.RemoveAll(tmpIndexDir); rmErr != nil {
++			err = errors.Join(err, fmt.Errorf("remove temporary git index: %w", rmErr))
++		}
++	}()
 +	tmpIndex := filepath.Join(tmpIndexDir, "index")
 +	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
 +
@@ -2700,11 +2806,11 @@ new file mode 100644
 +		"GIT_COMMITTER_NAME=unreal-agent-dag",
 +		"GIT_COMMITTER_EMAIL=dag@unreal-agent.local",
 +	)
-+	commit, err := runGit(ctx, m.workspace, commitEnv, "commit-tree", strings.TrimSpace(tree), "-p", head, "-m", "dag base WIP snapshot")
++	sha, err := runGit(ctx, m.workspace, commitEnv, "commit-tree", strings.TrimSpace(tree), "-p", head, "-m", "dag base WIP snapshot")
 +	if err != nil {
 +		return "", fmt.Errorf("commit-tree WIP snapshot: %w", err)
 +	}
-+	return strings.TrimSpace(commit), nil
++	return strings.TrimSpace(sha), nil
 +}
 +
 +// CreateWorktree creates an isolated detached worktree for a node.
@@ -2726,8 +2832,11 @@ new file mode 100644
 +	if err := os.MkdirAll(filepath.Dir(wtPath), 0o700); err != nil {
 +		return "", false, err
 +	}
-+	// Clean up any stale directory from a previous attempt of the same node.
-+	_ = m.RemoveWorktree(ctx, wtPath)
++	// A leftover worktree from an earlier attempt of this node must be gone
++	// before git worktree add, or the new checkout is not the one we return.
++	if err := m.RemoveWorktree(ctx, wtPath); err != nil {
++		return "", false, fmt.Errorf("remove stale worktree: %w", err)
++	}
 +
 +	if _, err := runGit(ctx, m.workspace, nil, "worktree", "add", "--detach", wtPath, startCommit); err != nil {
 +		return "", false, fmt.Errorf("git worktree add: %w", err)
@@ -2788,30 +2897,44 @@ new file mode 100644
 +	if head == baseCommit {
 +		return "", "", "", nil
 +	}
-+	stat, _ := runGit(ctx, wtPath, nil, "diff", "--stat", baseCommit+".."+head)
-+	rawDiff, _ := runGit(ctx, wtPath, nil, "diff", baseCommit+".."+head)
++	stat, err := runGit(ctx, wtPath, nil, "diff", "--stat", baseCommit+".."+head)
++	if err != nil {
++		return "", "", "", fmt.Errorf("worktree diff stat: %w", err)
++	}
++	rawDiff, err := runGit(ctx, wtPath, nil, "diff", baseCommit+".."+head)
++	if err != nil {
++		return "", "", "", fmt.Errorf("worktree diff: %w", err)
++	}
 +	return head, strings.TrimSpace(stat), BoundText(rawDiff, MaxDiffBytes), nil
 +}
 +
 +// AutoApply applies one or more terminal worktree commits back onto the main
 +// workspace relative to baseCommit. It verifies applicability before mutating
 +// the main workspace so a conflict never leaves partial edits behind.
-+func (m *WorktreeManager) AutoApply(ctx context.Context, baseCommit string, terminalCommits []string) error {
++// cleanupErr is set only when a temporary merge worktree could not be removed
++// after the workspace change was already decided.
++func (m *WorktreeManager) AutoApply(ctx context.Context, baseCommit string, terminalCommits []string) (applyErr, cleanupErr error) {
 +	if !m.isGit || baseCommit == "" || len(terminalCommits) == 0 {
-+		return nil
++		return nil, nil
 +	}
 +	targetCommit := terminalCommits[0]
 +	if len(terminalCommits) > 1 {
 +		// Merge multiple disjoint terminal commits in a temporary worktree first.
 +		mergeDir := filepath.Join(m.worktreeRoot, "auto-apply-merge")
-+		_ = m.RemoveWorktree(ctx, mergeDir)
++		if err := m.RemoveWorktree(ctx, mergeDir); err != nil {
++			return fmt.Errorf("remove stale merge worktree: %w", err), nil
++		}
 +		if err := os.MkdirAll(filepath.Dir(mergeDir), 0o700); err != nil {
-+			return err
++			return err, nil
 +		}
 +		if _, err := runGit(ctx, m.workspace, nil, "worktree", "add", "--detach", mergeDir, targetCommit); err != nil {
-+			return fmt.Errorf("create merge worktree: %w", err)
++			return fmt.Errorf("create merge worktree: %w", err), nil
 +		}
-+		defer func() { _ = m.RemoveWorktree(context.Background(), mergeDir) }()
++		defer func() {
++			if rmErr := m.RemoveWorktree(context.Background(), mergeDir); rmErr != nil {
++				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove merge worktree: %w", rmErr))
++			}
++		}()
 +		commitEnv := append(os.Environ(),
 +			"GIT_AUTHOR_NAME=unreal-agent-dag",
 +			"GIT_AUTHOR_EMAIL=dag@unreal-agent.local",
@@ -2820,39 +2943,44 @@ new file mode 100644
 +		)
 +		for _, other := range terminalCommits[1:] {
 +			if _, err := runGit(ctx, mergeDir, commitEnv, "merge", "--no-edit", other); err != nil {
-+				return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("parallel branches conflict: %v", err)}
++				return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("parallel branches conflict: %v", err)}, nil
 +			}
 +		}
 +		mergedHead, err := runGit(ctx, mergeDir, nil, "rev-parse", "HEAD")
 +		if err != nil {
-+			return err
++			return err, nil
 +		}
 +		targetCommit = strings.TrimSpace(mergedHead)
 +	}
 +
 +	patch, err := runGit(ctx, m.workspace, nil, "diff", "--binary", baseCommit+".."+targetCommit)
 +	if err != nil {
-+		return fmt.Errorf("generate apply patch: %w", err)
++		return fmt.Errorf("generate apply patch: %w", err), nil
 +	}
 +	if strings.TrimSpace(patch) == "" {
-+		return nil
++		return nil, nil
 +	}
 +	if err := runGitStdin(ctx, m.workspace, patch, "apply", "--check"); err != nil {
-+		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("patch does not apply cleanly to workspace: %v", err)}
++		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("patch does not apply cleanly to workspace: %v", err)}, nil
 +	}
 +	if err := runGitStdin(ctx, m.workspace, patch, "apply"); err != nil {
-+		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("git apply failed: %v", err)}
++		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("git apply failed: %v", err)}, nil
 +	}
-+	return nil
++	return nil, nil
 +}
 +
 +func (m *WorktreeManager) RemoveWorktree(ctx context.Context, wtPath string) error {
 +	if !m.isGit || wtPath == "" || wtPath == m.workspace {
 +		return nil
 +	}
-+	_, _ = runGit(ctx, m.workspace, nil, "worktree", "remove", "--force", wtPath)
-+	_ = os.RemoveAll(wtPath)
-+	_, _ = runGit(ctx, m.workspace, nil, "worktree", "prune")
++	_, gitErr := runGit(ctx, m.workspace, nil, "worktree", "remove", "--force", wtPath)
++	rmErr := os.RemoveAll(wtPath)
++	if _, statErr := os.Stat(wtPath); statErr == nil {
++		return errors.Join(fmt.Errorf("worktree %s still exists", wtPath), gitErr, rmErr)
++	}
++	if _, pruneErr := runGit(ctx, m.workspace, nil, "worktree", "prune"); pruneErr != nil {
++		return fmt.Errorf("prune worktrees: %w", pruneErr)
++	}
 +	return nil
 +}
 +
@@ -2909,7 +3037,7 @@ diff --git a/cmd/internal/dag/worktree_test.go b/cmd/internal/dag/worktree_test.
 new file mode 100644
 --- /dev/null
 +++ b/cmd/internal/dag/worktree_test.go
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,174 @@
 +package dag
 +
 +import (
@@ -2991,8 +3119,8 @@ new file mode 100644
 +	}
 +
 +	// AutoApply merges both disjoint terminal commits onto the main workspace.
-+	if err := mgr.AutoApply(ctx, base, []string{shaA, shaB}); err != nil {
-+		t.Fatalf("AutoApply: %v", err)
++	if err, cleanup := mgr.AutoApply(ctx, base, []string{shaA, shaB}); err != nil || cleanup != nil {
++		t.Fatalf("AutoApply: %v (cleanup %v)", err, cleanup)
 +	}
 +	if data, err := os.ReadFile(filepath.Join(repo, "a.txt")); err != nil || string(data) != "from a\n" {
 +		t.Fatalf("a.txt not applied: %q, %v", string(data), err)
@@ -3005,8 +3133,12 @@ new file mode 100644
 +		t.Fatalf("base.txt WIP lost: %q, %v", string(data), err)
 +	}
 +
-+	_ = mgr.RemoveWorktree(ctx, wtA)
-+	_ = mgr.RemoveWorktree(ctx, wtB)
++	if err := mgr.RemoveWorktree(ctx, wtA); err != nil {
++		t.Fatal(err)
++	}
++	if err := mgr.RemoveWorktree(ctx, wtB); err != nil {
++		t.Fatal(err)
++	}
 +}
 +
 +func TestWorktreeAutoApplyDetectsConflictSafely(t *testing.T) {
@@ -3021,7 +3153,11 @@ new file mode 100644
 +	if err != nil {
 +		t.Fatal(err)
 +	}
-+	defer func() { _ = mgr.RemoveWorktree(ctx, wt) }()
++	defer func() {
++		if err := mgr.RemoveWorktree(ctx, wt); err != nil {
++			t.Error(err)
++		}
++	}()
 +	if err := os.WriteFile(filepath.Join(wt, "base.txt"), []byte("agent change\n"), 0o644); err != nil {
 +		t.Fatal(err)
 +	}
@@ -3034,14 +3170,45 @@ new file mode 100644
 +	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("user concurrent edit\n"), 0o644); err != nil {
 +		t.Fatal(err)
 +	}
-+	err = mgr.AutoApply(ctx, base, []string{sha})
++	err, cleanupErr := mgr.AutoApply(ctx, base, []string{sha})
++	if cleanupErr != nil {
++		t.Fatal(cleanupErr)
++	}
 +	var conflictErr *ApplyConflictError
 +	if !errors.As(err, &conflictErr) {
 +		t.Fatalf("expected ApplyConflictError, got %v", err)
 +	}
 +	// Main workspace must not be clobbered.
-+	data, _ := os.ReadFile(filepath.Join(repo, "base.txt"))
++	data, err := os.ReadFile(filepath.Join(repo, "base.txt"))
++	if err != nil {
++		t.Fatal(err)
++	}
 +	if string(data) != "user concurrent edit\n" {
 +		t.Fatalf("workspace was modified on conflict: %q", string(data))
++	}
++}
++
++func TestCommitWorktreeReportsDiffFailure(t *testing.T) {
++	ctx := context.Background()
++	repo := initTestRepo(t)
++	mgr := NewWorktreeManager(repo, filepath.Join(t.TempDir(), "wt"))
++	base, err := mgr.CaptureBase(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	wt, _, err := mgr.CreateWorktree(ctx, "dag", "n", base, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := mgr.RemoveWorktree(ctx, wt); err != nil {
++			t.Error(err)
++		}
++	})
++	if err := os.WriteFile(filepath.Join(wt, "n.txt"), []byte("x\n"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if _, _, _, err := mgr.CommitWorktree(ctx, wt, strings.Repeat("ab", 20), "change"); err == nil {
++		t.Fatal("diff against an unknown base commit succeeded")
 +	}
 +}

@@ -75,8 +75,10 @@ prove-complete: prove
 review-prove:
 	BEND="$(BEND)" sh tools/formal/models/review/prove.sh
 
+# DAG is included because f229e9d landed it outside this gate and discarded
+# worktree and log errors. A new blank error in that package fails this target.
 review-lint:
-	$(GOLANGCI_LINT) run ./cmd/internal/review/... ./cmd/internal/reviewcli/... ./review/...
+	$(GOLANGCI_LINT) run ./cmd/internal/review/... ./cmd/internal/reviewcli/... ./review/... ./cmd/internal/dag/...
 
 install-review-lint:
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)

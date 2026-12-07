@@ -163,3 +163,19 @@ func TestRuntimePauseRetryAndShellExecutor(t *testing.T) {
 		t.Fatalf("status after retry = %s, want completed", done.Status)
 	}
 }
+
+func TestShellExecutorReportsOutputWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (ShellExecutor{Shell: "/bin/sh"}).Execute(context.Background(), NodeExecRequest{
+		Node:      NodeSpec{ID: "n", Kind: KindShell, Command: "echo hi"},
+		WorkDir:   dir,
+		OutputDir: filepath.Join(blocker, "child"),
+	})
+	if err == nil {
+		t.Fatal("shell executor ignored a failed output write")
+	}
+}
