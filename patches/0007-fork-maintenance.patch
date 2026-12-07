@@ -5,12 +5,12 @@ Subject: [PATCH] maintenance: add upstream patch series tooling
 
 Pins the upstream base and adds the scripts that refresh, verify and rebase the fork delta. Applying the series reproduces the fork tree; CI enforces that invariant.
 ---
- script/check-generated.sh |  31 ++++++
- script/refresh-patches.sh | 205 ++++++++++++++++++++++++++++++++++++++
- script/sync-upstream.sh   | 115 +++++++++++++++++++++
+ script/check-generated.sh |  34 +++++
+ script/refresh-patches.sh | 252 ++++++++++++++++++++++++++++++++++++++
+ script/sync-upstream.sh   | 115 +++++++++++++++++
  script/upstream-pin       |   1 +
- script/verify-upstream.sh |  88 ++++++++++++++++
- 5 files changed, 440 insertions(+)
+ script/verify-upstream.sh |  88 +++++++++++++
+ 5 files changed, 490 insertions(+)
  create mode 100755 script/check-generated.sh
  create mode 100755 script/refresh-patches.sh
  create mode 100755 script/sync-upstream.sh
@@ -21,14 +21,15 @@ diff --git a/script/check-generated.sh b/script/check-generated.sh
 new file mode 100755
 --- /dev/null
 +++ b/script/check-generated.sh
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,34 @@
 +#!/usr/bin/env bash
 +# Fail when a committed generated file is not what this tree would regenerate.
 +#
 +# patches/*.patch is a pure function of script/upstream-pin and HEAD.
 +# tools/formal/models/coverage.json is a pure function of the Go sources and
 +# the classifications already recorded in the ledger. Neither file may carry
-+# a commit hash, a date, an author, or an abbreviated blob id.
++# a commit hash, a date, or an author. git diff ignores untracked files, so
++# a missing patch that regeneration creates would otherwise pass.
 +set -euo pipefail
 +
 +root=$(git rev-parse --show-toplevel)
@@ -41,14 +42,16 @@ new file mode 100755
 +fi
 +
 +python3 tools/formal/models/check_coverage.py --refresh
-+if ! git diff --quiet -- tools/formal/models/coverage.json; then
-+	git diff --stat -- tools/formal/models/coverage.json >&2
++coverage_drift=$(git status --porcelain -- tools/formal/models/coverage.json)
++if [ -n "$coverage_drift" ]; then
++	printf '%s\n' "$coverage_drift" >&2
 +	die "coverage.json drifted. Run: python3 tools/formal/models/check_coverage.py --refresh"
 +fi
 +
 +FORK_REF=HEAD script/refresh-patches.sh
-+if ! git diff --quiet -- patches; then
-+	git diff --stat -- patches >&2
++patches_drift=$(git status --porcelain -- patches)
++if [ -n "$patches_drift" ]; then
++	printf '%s\n' "$patches_drift" >&2
 +	die "patches drifted. Run: FORK_REF=HEAD script/refresh-patches.sh"
 +fi
 +
@@ -57,7 +60,7 @@ diff --git a/script/refresh-patches.sh b/script/refresh-patches.sh
 new file mode 100755
 --- /dev/null
 +++ b/script/refresh-patches.sh
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,252 @@
 +#!/usr/bin/env bash
 +# Regenerate patches/ from the fork tree.
 +#
@@ -66,7 +69,9 @@ new file mode 100755
 +#
 +# The series is a pure function of that pair. Regenerating an unchanged
 +# FORK_REF rewrites each patches/*.patch byte-for-byte: pinned author and
-+# date, no hooks, --zero-commit, --no-signature, and no index lines.
++# date, no hooks, and format-patch options that ignore local git config.
++# Text diffs omit index lines. Binary diffs keep full blob ids, because
++# git apply rejects a binary delta that has none.
 +#
 +# The series is ordered and split into buckets so that a rebase conflict is
 +# isolated to the bucket that owns the file. Add changed paths to a bucket here
@@ -86,10 +91,38 @@ new file mode 100755
 +
 +die() { printf 'refresh-patches: %s\n' "$*" >&2; exit 1; }
 +
-+# git apply uses the hunks. Abbreviated index lines grow with the object store
-+# and would rewrite every patch on an unchanged tree.
-+strip_index_lines() {
-+	sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+([ \t][0-7]+)?$/d'
++# Text diffs do not need index lines, and abbreviated blob ids grow with the
++# object store. A binary delta is not a patch git apply will accept without
++# the index line, so those lines stay. --full-index makes them 40 hex digits.
++strip_text_index_lines() {
++	awk '
++		function is_index(line) {
++			return line ~ /^index [0-9a-f][0-9a-f]*\.\.[0-9a-f][0-9a-f]*/
++		}
++		NR == 1 { prev = $0; next }
++		{
++			if (is_index(prev) && $0 !~ /^GIT binary patch$/)
++				prev = $0
++			else {
++				print prev
++				prev = $0
++			}
++		}
++		END { if (NR) print prev }
++	'
++}
++
++# Command-line -c wins over repo config. Ambient GIT_CONFIG_* injections do not.
++without_injected_config() {
++	local n=${GIT_CONFIG_COUNT:-0} i=0 args=()
++	if [ "$n" -gt 0 ]; then
++		args+=(-u GIT_CONFIG_COUNT)
++		while [ "$i" -lt "$n" ]; do
++			args+=(-u "GIT_CONFIG_KEY_$i" -u "GIT_CONFIG_VALUE_$i")
++			i=$((i + 1))
++		done
++	fi
++	env "${args[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$@"
 +}
 +
 +pin=$(tr -d '[:space:]' < script/upstream-pin)
@@ -247,18 +280,35 @@ new file mode 100755
 +			GIT_COMMITTER_DATE="$date" \
 +			git -c core.hooksPath="$tmp/hooks" -c commit.gpgsign=false \
 +			commit -q --no-verify --no-gpg-sign -F "$tmp/message"
-+		LC_ALL=C git \
++		# -c overrides repo and global config. Clearing GIT_CONFIG_* drops
++		# ambient injections (this environment sets core.quotePath that way).
++		# --no-signoff is required: format.signOff appends the current
++		# committer and --no-signature does not disable it.
++		without_injected_config LC_ALL=C git \
 +			-c diff.algorithm=myers \
 +			-c diff.context=3 \
 +			-c diff.renames=false \
 +			-c diff.mnemonicPrefix=false \
 +			-c diff.noprefix=false \
 +			-c diff.suppressBlankEmpty=false \
++			-c diff.indentHeuristic=true \
++			-c diff.srcPrefix=a/ \
++			-c diff.dstPrefix=b/ \
++			-c diff.external= \
 +			-c core.quotePath=false \
++			-c format.signOff=false \
++			-c format.subjectPrefix=PATCH \
++			-c format.numbered=false \
++			-c format.from=false \
++			-c format.notes= \
++			-c format.encodeEmailHeaders=false \
 +			-c format.useAutoBase=false \
 +			-c format.signature= \
-+			format-patch -1 HEAD --stdout --no-signature --zero-commit --no-base \
-+			| strip_index_lines >"$root/patches/$name.patch"
++			format-patch -1 HEAD --stdout --full-index \
++			--no-signature --zero-commit --no-base \
++			--no-signoff --no-numbered --subject-prefix=PATCH \
++			--no-force-in-body-from \
++			| strip_text_index_lines >"$root/patches/$name.patch"
 +	done
 +)
 +
