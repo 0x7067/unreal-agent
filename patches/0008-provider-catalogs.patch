@@ -10,7 +10,7 @@ Adds OpenCode Go and local Qwen, and ports the applicable Mainplane model catalo
  cmd/internal/providers/opencodego_test.go     |  95 +++++
  cmd/internal/providers/providers.go           |  25 +-
  cmd/internal/providers/providers_test.go      |   2 +-
- harness/llm/clients/homellama/client.go       | 243 ++++++++++++
+ harness/llm/clients/homellama/client.go       | 239 ++++++++++++
  harness/llm/clients/homellama/client_test.go  | 101 +++++
  harness/llm/clients/homellama/request.go      | 109 ++++++
  .../clients/homellama/stream_delta_test.go    |  55 +++
@@ -22,7 +22,7 @@ Adds OpenCode Go and local Qwen, and ports the applicable Mainplane model catalo
  harness/llm/responsesapi/adapter.go           |  17 +-
  harness/settings/default_settings.json        | 352 +++++++++++++++++-
  harness/settings/settings_test.go             | 115 ++++--
- 17 files changed, 1220 insertions(+), 70 deletions(-)
+ 17 files changed, 1216 insertions(+), 70 deletions(-)
  create mode 100644 cmd/internal/providers/opencodego_test.go
  create mode 100644 harness/llm/clients/homellama/client.go
  create mode 100644 harness/llm/clients/homellama/client_test.go
@@ -246,7 +246,7 @@ diff --git a/harness/llm/clients/homellama/client.go b/harness/llm/clients/homel
 new file mode 100644
 --- /dev/null
 +++ b/harness/llm/clients/homellama/client.go
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,239 @@
 +// Package homellama connects the harness to the local llama-swap gateway.
 +package homellama
 +
@@ -358,10 +358,6 @@ new file mode 100644
 +	calls             map[int]llm.ToolCall
 +	usage             llm.Usage
 +	done              bool
-+}
-+
-+func (stream *chatStream) observe(data []byte) error {
-+	return stream.observeWithContext(context.Background(), data)
 +}
 +
 +func (stream *chatStream) observeWithContext(ctx context.Context, data []byte) error {
