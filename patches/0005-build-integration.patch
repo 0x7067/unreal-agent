@@ -8,7 +8,7 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  .dockerignore                     |   2 +
  .gitattributes                    |   3 +
  .github/CODEOWNERS                |  14 ++++
- .github/workflows/ci.yml          |  93 ++++++++++++++++++++++++++
+ .github/workflows/ci.yml          |  95 ++++++++++++++++++++++++++-
  .github/workflows/release.yml     |  22 +++++--
  .github/workflows/review.yml      | 104 ++++++++++++++++++++++++++++++
  .gitignore                        |   4 ++
@@ -18,7 +18,7 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  Makefile                          |  90 +++++++++++++++++++++++++-
  cmd/unreal-agent-runner/README.md |  60 ++++++++++++++++-
  cmd/unreal-agent-runner/main.go   |  11 ++++
- 13 files changed, 457 insertions(+), 10 deletions(-)
+ 13 files changed, 458 insertions(+), 11 deletions(-)
  create mode 100644 .gitattributes
  create mode 100644 .github/CODEOWNERS
  create mode 100644 .github/workflows/review.yml
@@ -64,6 +64,15 @@ new file mode 100644
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
+@@ -14,7 +14,7 @@ jobs:
+     strategy:
+       fail-fast: false
+       matrix:
+-        os: [ubuntu-24.04, macos-15]
++        os: [ubuntu-24.04, macos-14]
+     runs-on: ${{ matrix.os }}
+     timeout-minutes: 20
+     permissions:
 @@ -90,3 +90,96 @@ jobs:
        - run: make -C benchmarks/harbor smoke BUNDLE=../../bin/harbor/ci
        - run: docker build -t unreal-agent-ci .
