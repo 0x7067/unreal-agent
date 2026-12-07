@@ -238,7 +238,6 @@ rm -f "$root/patches"/*.patch
 			-c format.numbered=false \
 			-c format.from=false \
 			-c format.notes= \
-			-c format.headers= \
 			-c format.encodeEmailHeaders=false \
 			-c format.useAutoBase=false \
 			-c format.signature= \
