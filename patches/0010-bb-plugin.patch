@@ -1,6 +1,5 @@
-From 98457e1f173df69c74a45ef7381440cc3c8c4ffd Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
- <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] bb-plugin: add BB provider plugin with Unreal Labs icon
 
@@ -22,7 +21,6 @@ Adds a self-contained BB ACP provider plugin in bb-plugin/ registering acp-unrea
 
 diff --git a/bb-plugin/PLUGIN_OVERVIEW.md b/bb-plugin/PLUGIN_OVERVIEW.md
 new file mode 100644
-index 0000000..023e34b
 --- /dev/null
 +++ b/bb-plugin/PLUGIN_OVERVIEW.md
 @@ -0,0 +1,11 @@
@@ -39,14 +37,12 @@ index 0000000..023e34b
 +- Install `unreal-agent-runner` (from [the repository](https://github.com/0x7067/unreal-agent)) on `PATH` on each target machine, with local LLM credentials configured (for example `~/.codex/auth.json` or provider API key environment variables).
 diff --git a/bb-plugin/host.ts b/bb-plugin/host.ts
 new file mode 100644
-index 0000000..50f468c
 --- /dev/null
 +++ b/bb-plugin/host.ts
 @@ -0,0 +1 @@
 +export { experimental_acpProviderBridge as experimental_providerBridge } from "@get-bb/plugin-sdk/provider-bridge/acp";
 diff --git a/bb-plugin/icons/unreal-labs.svg b/bb-plugin/icons/unreal-labs.svg
 new file mode 100644
-index 0000000..4af0378
 --- /dev/null
 +++ b/bb-plugin/icons/unreal-labs.svg
 @@ -0,0 +1,6 @@
@@ -58,7 +54,6 @@ index 0000000..4af0378
 +</svg>
 diff --git a/bb-plugin/package.json b/bb-plugin/package.json
 new file mode 100644
-index 0000000..329f139
 --- /dev/null
 +++ b/bb-plugin/package.json
 @@ -0,0 +1,37 @@
@@ -101,7 +96,6 @@ index 0000000..329f139
 +}
 diff --git a/bb-plugin/server.ts b/bb-plugin/server.ts
 new file mode 100644
-index 0000000..3b944c0
 --- /dev/null
 +++ b/bb-plugin/server.ts
 @@ -0,0 +1,57 @@
@@ -164,7 +158,6 @@ index 0000000..3b944c0
 +}
 diff --git a/bb-plugin/tsconfig.json b/bb-plugin/tsconfig.json
 new file mode 100644
-index 0000000..2328a89
 --- /dev/null
 +++ b/bb-plugin/tsconfig.json
 @@ -0,0 +1,11 @@

@@ -1,6 +1,5 @@
-From 78a12e8eeb4e5ebdbbeb12362f494afb942626bb Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
- <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] dag: add async-first DAG task decomposition engine
 
@@ -28,7 +27,6 @@ Adds the pure DAG reducer, git worktree isolation with auto-apply, agent/shell n
 
 diff --git a/cmd/internal/dag/graph.go b/cmd/internal/dag/graph.go
 new file mode 100644
-index 0000000..c95f3da
 --- /dev/null
 +++ b/cmd/internal/dag/graph.go
 @@ -0,0 +1,796 @@
@@ -830,7 +828,6 @@ index 0000000..c95f3da
 +}
 diff --git a/cmd/internal/dag/graph_test.go b/cmd/internal/dag/graph_test.go
 new file mode 100644
-index 0000000..b20b819
 --- /dev/null
 +++ b/cmd/internal/dag/graph_test.go
 @@ -0,0 +1,166 @@
@@ -1002,7 +999,6 @@ index 0000000..b20b819
 +}
 diff --git a/cmd/internal/dag/runner.go b/cmd/internal/dag/runner.go
 new file mode 100644
-index 0000000..64bb62d
 --- /dev/null
 +++ b/cmd/internal/dag/runner.go
 @@ -0,0 +1,399 @@
@@ -1407,7 +1403,6 @@ index 0000000..64bb62d
 +}
 diff --git a/cmd/internal/dag/runtime.go b/cmd/internal/dag/runtime.go
 new file mode 100644
-index 0000000..ae4fec7
 --- /dev/null
 +++ b/cmd/internal/dag/runtime.go
 @@ -0,0 +1,609 @@
@@ -2022,7 +2017,6 @@ index 0000000..ae4fec7
 +}
 diff --git a/cmd/internal/dag/runtime_test.go b/cmd/internal/dag/runtime_test.go
 new file mode 100644
-index 0000000..cfc09da
 --- /dev/null
 +++ b/cmd/internal/dag/runtime_test.go
 @@ -0,0 +1,181 @@
@@ -2209,7 +2203,6 @@ index 0000000..cfc09da
 +}
 diff --git a/cmd/internal/dag/tool.go b/cmd/internal/dag/tool.go
 new file mode 100644
-index 0000000..ae32216
 --- /dev/null
 +++ b/cmd/internal/dag/tool.go
 @@ -0,0 +1,375 @@
@@ -2590,7 +2583,6 @@ index 0000000..ae32216
 +}
 diff --git a/cmd/internal/dag/tool_test.go b/cmd/internal/dag/tool_test.go
 new file mode 100644
-index 0000000..05a27f1
 --- /dev/null
 +++ b/cmd/internal/dag/tool_test.go
 @@ -0,0 +1,107 @@
@@ -2703,7 +2695,6 @@ index 0000000..05a27f1
 +}
 diff --git a/cmd/internal/dag/worktree.go b/cmd/internal/dag/worktree.go
 new file mode 100644
-index 0000000..e42b5b7
 --- /dev/null
 +++ b/cmd/internal/dag/worktree.go
 @@ -0,0 +1,335 @@
@@ -3044,7 +3035,6 @@ index 0000000..e42b5b7
 +}
 diff --git a/cmd/internal/dag/worktree_test.go b/cmd/internal/dag/worktree_test.go
 new file mode 100644
-index 0000000..72bac62
 --- /dev/null
 +++ b/cmd/internal/dag/worktree_test.go
 @@ -0,0 +1,174 @@

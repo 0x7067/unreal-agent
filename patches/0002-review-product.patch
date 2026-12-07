@@ -1,6 +1,5 @@
-From 2082a8931d3d683aca967f502d152d6c2f1639d9 Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
- <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] review: add the automated code review pipeline
 
@@ -162,7 +161,6 @@ Adds the review command (diff acquisition, planning, focused/planned strategies,
 
 diff --git a/.claude/skills/verify-unreal-review/scripts/cleanup.sh b/.claude/skills/verify-unreal-review/scripts/cleanup.sh
 new file mode 100755
-index 0000000..f50a43a
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/cleanup.sh
 @@ -0,0 +1,17 @@
@@ -185,7 +183,6 @@ index 0000000..f50a43a
 +fi
 diff --git a/.claude/skills/verify-unreal-review/scripts/cli.sh b/.claude/skills/verify-unreal-review/scripts/cli.sh
 new file mode 100755
-index 0000000..5101ec2
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/cli.sh
 @@ -0,0 +1,89 @@
@@ -280,7 +277,6 @@ index 0000000..5101ec2
 +exit 0
 diff --git a/.claude/skills/verify-unreal-review/scripts/doctor.sh b/.claude/skills/verify-unreal-review/scripts/doctor.sh
 new file mode 100755
-index 0000000..b6197fa
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/doctor.sh
 @@ -0,0 +1,78 @@
@@ -364,7 +360,6 @@ index 0000000..b6197fa
 +exit 0
 diff --git a/.claude/skills/verify-unreal-review/scripts/fixture-repo.sh b/.claude/skills/verify-unreal-review/scripts/fixture-repo.sh
 new file mode 100755
-index 0000000..af15c90
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/fixture-repo.sh
 @@ -0,0 +1,36 @@
@@ -406,7 +401,6 @@ index 0000000..af15c90
 +} | tee "$meta" "$envfile"
 diff --git a/.claude/skills/verify-unreal-review/scripts/launch.sh b/.claude/skills/verify-unreal-review/scripts/launch.sh
 new file mode 100755
-index 0000000..54cdbb9
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/launch.sh
 @@ -0,0 +1,28 @@
@@ -440,7 +434,6 @@ index 0000000..54cdbb9
 +echo "scratch: $VERIFY_SCRATCH"
 diff --git a/.claude/skills/verify-unreal-review/scripts/lib.sh b/.claude/skills/verify-unreal-review/scripts/lib.sh
 new file mode 100755
-index 0000000..8e5698d
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/lib.sh
 @@ -0,0 +1,57 @@
@@ -503,7 +496,6 @@ index 0000000..8e5698d
 +}
 diff --git a/.claude/skills/verify-unreal-review/scripts/sample-findings.sh b/.claude/skills/verify-unreal-review/scripts/sample-findings.sh
 new file mode 100755
-index 0000000..63f57da
 --- /dev/null
 +++ b/.claude/skills/verify-unreal-review/scripts/sample-findings.sh
 @@ -0,0 +1,58 @@
@@ -567,7 +559,6 @@ index 0000000..63f57da
 +echo "wrote $out ($kind)"
 diff --git a/cmd/internal/providers/selection.go b/cmd/internal/providers/selection.go
 new file mode 100644
-index 0000000..de1fefe
 --- /dev/null
 +++ b/cmd/internal/providers/selection.go
 @@ -0,0 +1,45 @@
@@ -618,7 +609,6 @@ index 0000000..de1fefe
 +}
 diff --git a/cmd/internal/providers/selection_test.go b/cmd/internal/providers/selection_test.go
 new file mode 100644
-index 0000000..5ca8325
 --- /dev/null
 +++ b/cmd/internal/providers/selection_test.go
 @@ -0,0 +1,90 @@
@@ -714,7 +704,6 @@ index 0000000..5ca8325
 +}
 diff --git a/cmd/internal/review/agent/agent.go b/cmd/internal/review/agent/agent.go
 new file mode 100644
-index 0000000..c267eab
 --- /dev/null
 +++ b/cmd/internal/review/agent/agent.go
 @@ -0,0 +1,390 @@
@@ -1110,7 +1099,6 @@ index 0000000..c267eab
 +}
 diff --git a/cmd/internal/review/agent/agent_test.go b/cmd/internal/review/agent/agent_test.go
 new file mode 100644
-index 0000000..57a3864
 --- /dev/null
 +++ b/cmd/internal/review/agent/agent_test.go
 @@ -0,0 +1,488 @@
@@ -1604,7 +1592,6 @@ index 0000000..57a3864
 +}
 diff --git a/cmd/internal/review/agent/bash_boundary.go b/cmd/internal/review/agent/bash_boundary.go
 new file mode 100644
-index 0000000..ef87b71
 --- /dev/null
 +++ b/cmd/internal/review/agent/bash_boundary.go
 @@ -0,0 +1,225 @@
@@ -1835,7 +1822,6 @@ index 0000000..ef87b71
 +}
 diff --git a/cmd/internal/review/agent/bash_boundary_test.go b/cmd/internal/review/agent/bash_boundary_test.go
 new file mode 100644
-index 0000000..edbe20c
 --- /dev/null
 +++ b/cmd/internal/review/agent/bash_boundary_test.go
 @@ -0,0 +1,244 @@
@@ -2085,7 +2071,6 @@ index 0000000..edbe20c
 +func (e *operationCountError) Error() string { return "submitted shell operation count is not one" }
 diff --git a/cmd/internal/review/agent/focused.go b/cmd/internal/review/agent/focused.go
 new file mode 100644
-index 0000000..d8f9e62
 --- /dev/null
 +++ b/cmd/internal/review/agent/focused.go
 @@ -0,0 +1,577 @@
@@ -2668,7 +2653,6 @@ index 0000000..d8f9e62
 +}
 diff --git a/cmd/internal/review/agent/focused_test.go b/cmd/internal/review/agent/focused_test.go
 new file mode 100644
-index 0000000..72706f8
 --- /dev/null
 +++ b/cmd/internal/review/agent/focused_test.go
 @@ -0,0 +1,244 @@
@@ -2918,7 +2902,6 @@ index 0000000..72706f8
 +}
 diff --git a/cmd/internal/review/agent/loopback.go b/cmd/internal/review/agent/loopback.go
 new file mode 100644
-index 0000000..f8d3fd2
 --- /dev/null
 +++ b/cmd/internal/review/agent/loopback.go
 @@ -0,0 +1,76 @@
@@ -3000,7 +2983,6 @@ index 0000000..f8d3fd2
 +}
 diff --git a/cmd/internal/review/agent/observer.go b/cmd/internal/review/agent/observer.go
 new file mode 100644
-index 0000000..bf85d72
 --- /dev/null
 +++ b/cmd/internal/review/agent/observer.go
 @@ -0,0 +1,144 @@
@@ -3150,7 +3132,6 @@ index 0000000..bf85d72
 +}
 diff --git a/cmd/internal/review/agent/observer_test.go b/cmd/internal/review/agent/observer_test.go
 new file mode 100644
-index 0000000..5c5bcdb
 --- /dev/null
 +++ b/cmd/internal/review/agent/observer_test.go
 @@ -0,0 +1,185 @@
@@ -3341,7 +3322,6 @@ index 0000000..5c5bcdb
 +}
 diff --git a/cmd/internal/review/agent/planned.go b/cmd/internal/review/agent/planned.go
 new file mode 100644
-index 0000000..2d3b0d4
 --- /dev/null
 +++ b/cmd/internal/review/agent/planned.go
 @@ -0,0 +1,832 @@
@@ -4179,7 +4159,6 @@ index 0000000..2d3b0d4
 +}
 diff --git a/cmd/internal/review/agent/planned_test.go b/cmd/internal/review/agent/planned_test.go
 new file mode 100644
-index 0000000..7aa701f
 --- /dev/null
 +++ b/cmd/internal/review/agent/planned_test.go
 @@ -0,0 +1,508 @@
@@ -4693,7 +4672,6 @@ index 0000000..7aa701f
 +}
 diff --git a/cmd/internal/review/agent/registry.go b/cmd/internal/review/agent/registry.go
 new file mode 100644
-index 0000000..3bca4dd
 --- /dev/null
 +++ b/cmd/internal/review/agent/registry.go
 @@ -0,0 +1,147 @@
@@ -4846,7 +4824,6 @@ index 0000000..3bca4dd
 +}
 diff --git a/cmd/internal/review/agent/registry_test.go b/cmd/internal/review/agent/registry_test.go
 new file mode 100644
-index 0000000..3145a31
 --- /dev/null
 +++ b/cmd/internal/review/agent/registry_test.go
 @@ -0,0 +1,163 @@
@@ -5015,7 +4992,6 @@ index 0000000..3145a31
 +}
 diff --git a/cmd/internal/review/agent/shell.go b/cmd/internal/review/agent/shell.go
 new file mode 100644
-index 0000000..5da2e22
 --- /dev/null
 +++ b/cmd/internal/review/agent/shell.go
 @@ -0,0 +1,35 @@
@@ -5056,7 +5032,6 @@ index 0000000..5da2e22
 +}
 diff --git a/cmd/internal/review/agent/strategy.go b/cmd/internal/review/agent/strategy.go
 new file mode 100644
-index 0000000..dc93f0d
 --- /dev/null
 +++ b/cmd/internal/review/agent/strategy.go
 @@ -0,0 +1,71 @@
@@ -5133,7 +5108,6 @@ index 0000000..dc93f0d
 +}
 diff --git a/cmd/internal/review/agent/strategy_test.go b/cmd/internal/review/agent/strategy_test.go
 new file mode 100644
-index 0000000..0d8aec0
 --- /dev/null
 +++ b/cmd/internal/review/agent/strategy_test.go
 @@ -0,0 +1,32 @@
@@ -5171,7 +5145,6 @@ index 0000000..0d8aec0
 +}
 diff --git a/cmd/internal/review/core/accounting_test.go b/cmd/internal/review/core/accounting_test.go
 new file mode 100644
-index 0000000..c84f168
 --- /dev/null
 +++ b/cmd/internal/review/core/accounting_test.go
 @@ -0,0 +1,84 @@
@@ -5261,7 +5234,6 @@ index 0000000..c84f168
 +}
 diff --git a/cmd/internal/review/core/agent.go b/cmd/internal/review/core/agent.go
 new file mode 100644
-index 0000000..e907469
 --- /dev/null
 +++ b/cmd/internal/review/core/agent.go
 @@ -0,0 +1,35 @@
@@ -5302,7 +5274,6 @@ index 0000000..e907469
 +}
 diff --git a/cmd/internal/review/core/bend_consts_test.go b/cmd/internal/review/core/bend_consts_test.go
 new file mode 100644
-index 0000000..8c9593c
 --- /dev/null
 +++ b/cmd/internal/review/core/bend_consts_test.go
 @@ -0,0 +1,82 @@
@@ -5390,7 +5361,6 @@ index 0000000..8c9593c
 +}
 diff --git a/cmd/internal/review/core/bend_invariants_test.go b/cmd/internal/review/core/bend_invariants_test.go
 new file mode 100644
-index 0000000..5b312e2
 --- /dev/null
 +++ b/cmd/internal/review/core/bend_invariants_test.go
 @@ -0,0 +1,115 @@
@@ -5511,7 +5481,6 @@ index 0000000..5b312e2
 +}
 diff --git a/cmd/internal/review/core/git.go b/cmd/internal/review/core/git.go
 new file mode 100644
-index 0000000..2f25298
 --- /dev/null
 +++ b/cmd/internal/review/core/git.go
 @@ -0,0 +1,488 @@
@@ -6005,7 +5974,6 @@ index 0000000..2f25298
 +}
 diff --git a/cmd/internal/review/core/git_test.go b/cmd/internal/review/core/git_test.go
 new file mode 100644
-index 0000000..71ef05c
 --- /dev/null
 +++ b/cmd/internal/review/core/git_test.go
 @@ -0,0 +1,824 @@
@@ -6835,7 +6803,6 @@ index 0000000..71ef05c
 +}
 diff --git a/cmd/internal/review/core/group.go b/cmd/internal/review/core/group.go
 new file mode 100644
-index 0000000..491cc87
 --- /dev/null
 +++ b/cmd/internal/review/core/group.go
 @@ -0,0 +1,716 @@
@@ -7557,7 +7524,6 @@ index 0000000..491cc87
 +}
 diff --git a/cmd/internal/review/core/group_import.go b/cmd/internal/review/core/group_import.go
 new file mode 100644
-index 0000000..619a7d6
 --- /dev/null
 +++ b/cmd/internal/review/core/group_import.go
 @@ -0,0 +1,278 @@
@@ -7841,7 +7807,6 @@ index 0000000..619a7d6
 +}
 diff --git a/cmd/internal/review/core/group_import_test.go b/cmd/internal/review/core/group_import_test.go
 new file mode 100644
-index 0000000..b7890d0
 --- /dev/null
 +++ b/cmd/internal/review/core/group_import_test.go
 @@ -0,0 +1,390 @@
@@ -8237,7 +8202,6 @@ index 0000000..b7890d0
 +}
 diff --git a/cmd/internal/review/core/hunkctx.go b/cmd/internal/review/core/hunkctx.go
 new file mode 100644
-index 0000000..45ae205
 --- /dev/null
 +++ b/cmd/internal/review/core/hunkctx.go
 @@ -0,0 +1,318 @@
@@ -8561,7 +8525,6 @@ index 0000000..45ae205
 +}
 diff --git a/cmd/internal/review/core/hunkctx_test.go b/cmd/internal/review/core/hunkctx_test.go
 new file mode 100644
-index 0000000..708ffc1
 --- /dev/null
 +++ b/cmd/internal/review/core/hunkctx_test.go
 @@ -0,0 +1,201 @@
@@ -8768,7 +8731,6 @@ index 0000000..708ffc1
 +}
 diff --git a/cmd/internal/review/core/plan.go b/cmd/internal/review/core/plan.go
 new file mode 100644
-index 0000000..fc49d25
 --- /dev/null
 +++ b/cmd/internal/review/core/plan.go
 @@ -0,0 +1,665 @@
@@ -9439,7 +9401,6 @@ index 0000000..fc49d25
 +}
 diff --git a/cmd/internal/review/core/plan_test.go b/cmd/internal/review/core/plan_test.go
 new file mode 100644
-index 0000000..8397114
 --- /dev/null
 +++ b/cmd/internal/review/core/plan_test.go
 @@ -0,0 +1,344 @@
@@ -9789,7 +9750,6 @@ index 0000000..8397114
 +}
 diff --git a/cmd/internal/review/core/plan_types.go b/cmd/internal/review/core/plan_types.go
 new file mode 100644
-index 0000000..7b0ecac
 --- /dev/null
 +++ b/cmd/internal/review/core/plan_types.go
 @@ -0,0 +1,39 @@
@@ -9834,7 +9794,6 @@ index 0000000..7b0ecac
 +const MaxPlanPromptBytes = 120000
 diff --git a/cmd/internal/review/core/planned_root_test.go b/cmd/internal/review/core/planned_root_test.go
 new file mode 100644
-index 0000000..20d7ee7
 --- /dev/null
 +++ b/cmd/internal/review/core/planned_root_test.go
 @@ -0,0 +1,169 @@
@@ -10009,7 +9968,6 @@ index 0000000..20d7ee7
 +}
 diff --git a/cmd/internal/review/core/review.go b/cmd/internal/review/core/review.go
 new file mode 100644
-index 0000000..c9886b9
 --- /dev/null
 +++ b/cmd/internal/review/core/review.go
 @@ -0,0 +1,423 @@
@@ -10438,7 +10396,6 @@ index 0000000..c9886b9
 +}
 diff --git a/cmd/internal/review/core/review_test.go b/cmd/internal/review/core/review_test.go
 new file mode 100644
-index 0000000..4ca7220
 --- /dev/null
 +++ b/cmd/internal/review/core/review_test.go
 @@ -0,0 +1,21 @@
@@ -10465,7 +10422,6 @@ index 0000000..4ca7220
 +}
 diff --git a/cmd/internal/review/core/run_entry_test.go b/cmd/internal/review/core/run_entry_test.go
 new file mode 100644
-index 0000000..1bcaa32
 --- /dev/null
 +++ b/cmd/internal/review/core/run_entry_test.go
 @@ -0,0 +1,114 @@
@@ -10585,7 +10541,6 @@ index 0000000..1bcaa32
 +}
 diff --git a/cmd/internal/review/diffmap/diffmap.go b/cmd/internal/review/diffmap/diffmap.go
 new file mode 100644
-index 0000000..1631819
 --- /dev/null
 +++ b/cmd/internal/review/diffmap/diffmap.go
 @@ -0,0 +1,174 @@
@@ -10765,7 +10720,6 @@ index 0000000..1631819
 +}
 diff --git a/cmd/internal/review/diffmap/diffmap_test.go b/cmd/internal/review/diffmap/diffmap_test.go
 new file mode 100644
-index 0000000..018346a
 --- /dev/null
 +++ b/cmd/internal/review/diffmap/diffmap_test.go
 @@ -0,0 +1,84 @@
@@ -10855,7 +10809,6 @@ index 0000000..018346a
 +}
 diff --git a/cmd/internal/review/github/github.go b/cmd/internal/review/github/github.go
 new file mode 100644
-index 0000000..3247395
 --- /dev/null
 +++ b/cmd/internal/review/github/github.go
 @@ -0,0 +1,461 @@
@@ -11322,7 +11275,6 @@ index 0000000..3247395
 +}
 diff --git a/cmd/internal/review/github/github_test.go b/cmd/internal/review/github/github_test.go
 new file mode 100644
-index 0000000..899dba4
 --- /dev/null
 +++ b/cmd/internal/review/github/github_test.go
 @@ -0,0 +1,296 @@
@@ -11624,7 +11576,6 @@ index 0000000..899dba4
 +}
 diff --git a/cmd/internal/review/github/marker.go b/cmd/internal/review/github/marker.go
 new file mode 100644
-index 0000000..1f9d1f8
 --- /dev/null
 +++ b/cmd/internal/review/github/marker.go
 @@ -0,0 +1,73 @@
@@ -11703,7 +11654,6 @@ index 0000000..1f9d1f8
 +}
 diff --git a/cmd/internal/review/render/bend_consts_test.go b/cmd/internal/review/render/bend_consts_test.go
 new file mode 100644
-index 0000000..41a3d81
 --- /dev/null
 +++ b/cmd/internal/review/render/bend_consts_test.go
 @@ -0,0 +1,36 @@
@@ -11745,7 +11695,6 @@ index 0000000..41a3d81
 +}
 diff --git a/cmd/internal/review/render/github.go b/cmd/internal/review/render/github.go
 new file mode 100644
-index 0000000..15f5083
 --- /dev/null
 +++ b/cmd/internal/review/render/github.go
 @@ -0,0 +1,321 @@
@@ -12072,7 +12021,6 @@ index 0000000..15f5083
 +}
 diff --git a/cmd/internal/review/render/github_test.go b/cmd/internal/review/render/github_test.go
 new file mode 100644
-index 0000000..bee34f5
 --- /dev/null
 +++ b/cmd/internal/review/render/github_test.go
 @@ -0,0 +1,311 @@
@@ -12389,7 +12337,6 @@ index 0000000..bee34f5
 +}
 diff --git a/cmd/internal/review/render/markdown.go b/cmd/internal/review/render/markdown.go
 new file mode 100644
-index 0000000..3354e19
 --- /dev/null
 +++ b/cmd/internal/review/render/markdown.go
 @@ -0,0 +1,85 @@
@@ -12480,7 +12427,6 @@ index 0000000..3354e19
 +}
 diff --git a/cmd/internal/review/spec/conform_test.go b/cmd/internal/review/spec/conform_test.go
 new file mode 100644
-index 0000000..40e35ba
 --- /dev/null
 +++ b/cmd/internal/review/spec/conform_test.go
 @@ -0,0 +1,144 @@
@@ -12630,7 +12576,6 @@ index 0000000..40e35ba
 +}
 diff --git a/cmd/internal/review/spec/specpath.go b/cmd/internal/review/spec/specpath.go
 new file mode 100644
-index 0000000..902e390
 --- /dev/null
 +++ b/cmd/internal/review/spec/specpath.go
 @@ -0,0 +1,44 @@
@@ -12680,7 +12625,6 @@ index 0000000..902e390
 +}
 diff --git a/cmd/internal/reviewcli/api_origin_test.go b/cmd/internal/reviewcli/api_origin_test.go
 new file mode 100644
-index 0000000..42ba76e
 --- /dev/null
 +++ b/cmd/internal/reviewcli/api_origin_test.go
 @@ -0,0 +1,140 @@
@@ -12826,7 +12770,6 @@ index 0000000..42ba76e
 +}
 diff --git a/cmd/internal/reviewcli/canary_focused_test.go b/cmd/internal/reviewcli/canary_focused_test.go
 new file mode 100644
-index 0000000..369d22e
 --- /dev/null
 +++ b/cmd/internal/reviewcli/canary_focused_test.go
 @@ -0,0 +1,63 @@
@@ -12895,7 +12838,6 @@ index 0000000..369d22e
 +}
 diff --git a/cmd/internal/reviewcli/canary_large_test.go b/cmd/internal/reviewcli/canary_large_test.go
 new file mode 100644
-index 0000000..69aabe9
 --- /dev/null
 +++ b/cmd/internal/reviewcli/canary_large_test.go
 @@ -0,0 +1,111 @@
@@ -13012,7 +12954,6 @@ index 0000000..69aabe9
 +}
 diff --git a/cmd/internal/reviewcli/canary_pr_test.go b/cmd/internal/reviewcli/canary_pr_test.go
 new file mode 100644
-index 0000000..66621be
 --- /dev/null
 +++ b/cmd/internal/reviewcli/canary_pr_test.go
 @@ -0,0 +1,820 @@
@@ -13838,7 +13779,6 @@ index 0000000..66621be
 +}
 diff --git a/cmd/internal/reviewcli/group.go b/cmd/internal/reviewcli/group.go
 new file mode 100644
-index 0000000..08e2c18
 --- /dev/null
 +++ b/cmd/internal/reviewcli/group.go
 @@ -0,0 +1,156 @@
@@ -14000,7 +13940,6 @@ index 0000000..08e2c18
 +}
 diff --git a/cmd/internal/reviewcli/help_test.go b/cmd/internal/reviewcli/help_test.go
 new file mode 100644
-index 0000000..0c9fb15
 --- /dev/null
 +++ b/cmd/internal/reviewcli/help_test.go
 @@ -0,0 +1,172 @@
@@ -14178,7 +14117,6 @@ index 0000000..0c9fb15
 +}
 diff --git a/cmd/internal/reviewcli/main.go b/cmd/internal/reviewcli/main.go
 new file mode 100644
-index 0000000..d2c7333
 --- /dev/null
 +++ b/cmd/internal/reviewcli/main.go
 @@ -0,0 +1,108 @@
@@ -14292,7 +14230,6 @@ index 0000000..d2c7333
 +}
 diff --git a/cmd/internal/reviewcli/provider.go b/cmd/internal/reviewcli/provider.go
 new file mode 100644
-index 0000000..7f2e42b
 --- /dev/null
 +++ b/cmd/internal/reviewcli/provider.go
 @@ -0,0 +1,17 @@
@@ -14315,7 +14252,6 @@ index 0000000..7f2e42b
 +}
 diff --git a/cmd/internal/reviewcli/provider_test.go b/cmd/internal/reviewcli/provider_test.go
 new file mode 100644
-index 0000000..ec162c2
 --- /dev/null
 +++ b/cmd/internal/reviewcli/provider_test.go
 @@ -0,0 +1,162 @@
@@ -14483,7 +14419,6 @@ index 0000000..ec162c2
 +}
 diff --git a/cmd/internal/reviewcli/pull.go b/cmd/internal/reviewcli/pull.go
 new file mode 100644
-index 0000000..350d879
 --- /dev/null
 +++ b/cmd/internal/reviewcli/pull.go
 @@ -0,0 +1,104 @@
@@ -14593,7 +14528,6 @@ index 0000000..350d879
 +}
 diff --git a/cmd/internal/reviewcli/render.go b/cmd/internal/reviewcli/render.go
 new file mode 100644
-index 0000000..eab0e41
 --- /dev/null
 +++ b/cmd/internal/reviewcli/render.go
 @@ -0,0 +1,238 @@
@@ -14837,7 +14771,6 @@ index 0000000..eab0e41
 +}
 diff --git a/cmd/internal/reviewcli/run.go b/cmd/internal/reviewcli/run.go
 new file mode 100644
-index 0000000..fa05137
 --- /dev/null
 +++ b/cmd/internal/reviewcli/run.go
 @@ -0,0 +1,210 @@
@@ -15053,7 +14986,6 @@ index 0000000..fa05137
 +func (nopWriteCloser) Close() error { return nil }
 diff --git a/cmd/internal/reviewcli/run_test.go b/cmd/internal/reviewcli/run_test.go
 new file mode 100644
-index 0000000..d7cbc8f
 --- /dev/null
 +++ b/cmd/internal/reviewcli/run_test.go
 @@ -0,0 +1,344 @@
@@ -15403,7 +15335,6 @@ index 0000000..d7cbc8f
 +}
 diff --git a/cmd/internal/reviewcli/secrets.go b/cmd/internal/reviewcli/secrets.go
 new file mode 100644
-index 0000000..5a3f842
 --- /dev/null
 +++ b/cmd/internal/reviewcli/secrets.go
 @@ -0,0 +1,119 @@
@@ -15528,7 +15459,6 @@ index 0000000..5a3f842
 +}
 diff --git a/cmd/internal/reviewcli/spec.go b/cmd/internal/reviewcli/spec.go
 new file mode 100644
-index 0000000..b503cb6
 --- /dev/null
 +++ b/cmd/internal/reviewcli/spec.go
 @@ -0,0 +1,27 @@
@@ -15561,7 +15491,6 @@ index 0000000..b503cb6
 +}
 diff --git a/review/findings/bend_conform_test.go b/review/findings/bend_conform_test.go
 new file mode 100644
-index 0000000..d09d44a
 --- /dev/null
 +++ b/review/findings/bend_conform_test.go
 @@ -0,0 +1,109 @@
@@ -15676,7 +15605,6 @@ index 0000000..d09d44a
 +}
 diff --git a/review/findings/findings.go b/review/findings/findings.go
 new file mode 100644
-index 0000000..9ca093a
 --- /dev/null
 +++ b/review/findings/findings.go
 @@ -0,0 +1,558 @@
@@ -16240,7 +16168,6 @@ index 0000000..9ca093a
 +}
 diff --git a/review/findings/findings_test.go b/review/findings/findings_test.go
 new file mode 100644
-index 0000000..86bd209
 --- /dev/null
 +++ b/review/findings/findings_test.go
 @@ -0,0 +1,248 @@
@@ -16494,7 +16421,6 @@ index 0000000..86bd209
 +}
 diff --git a/tools/review-canary/canary-live.sh b/tools/review-canary/canary-live.sh
 new file mode 100755
-index 0000000..bb5acbe
 --- /dev/null
 +++ b/tools/review-canary/canary-live.sh
 @@ -0,0 +1,229 @@
@@ -16729,7 +16655,6 @@ index 0000000..bb5acbe
 +fi
 diff --git a/tools/review-canary/canary.sh b/tools/review-canary/canary.sh
 new file mode 100755
-index 0000000..a4e94b7
 --- /dev/null
 +++ b/tools/review-canary/canary.sh
 @@ -0,0 +1,756 @@
@@ -17491,7 +17416,6 @@ index 0000000..a4e94b7
 +say "offline behavioral regression ok ($VERIFY_EVIDENCE)"
 diff --git a/tools/review-canary/openrouter-stub.py b/tools/review-canary/openrouter-stub.py
 new file mode 100755
-index 0000000..3a5b973
 --- /dev/null
 +++ b/tools/review-canary/openrouter-stub.py
 @@ -0,0 +1,54 @@
@@ -17551,7 +17475,6 @@ index 0000000..3a5b973
 +    raise SystemExit(main())
 diff --git a/tools/review-canary/testdata/findings.jsonl b/tools/review-canary/testdata/findings.jsonl
 new file mode 100644
-index 0000000..d40ad9c
 --- /dev/null
 +++ b/tools/review-canary/testdata/findings.jsonl
 @@ -0,0 +1,4 @@

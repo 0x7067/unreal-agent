@@ -1,6 +1,5 @@
-From a921a9e3f3b14f648a6bdeb65eb8e73a7c90de39 Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Pedro=20Guimar=C3=A3es?=
- <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] build: integrate the review command and fork release
 
@@ -9,7 +8,7 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  .dockerignore                     |   2 +
  .gitattributes                    |   3 +
  .github/CODEOWNERS                |  14 ++++
- .github/workflows/ci.yml          |  79 +++++++++++++++++++++++
+ .github/workflows/ci.yml          |  93 ++++++++++++++++++++++++++
  .github/workflows/release.yml     |  22 +++++--
  .github/workflows/review.yml      | 104 ++++++++++++++++++++++++++++++
  .gitignore                        |   4 ++
@@ -19,14 +18,13 @@ Seven lines in the runner entry point dispatch the review subcommand, plus the f
  Makefile                          |  90 +++++++++++++++++++++++++-
  cmd/unreal-agent-runner/README.md |  60 ++++++++++++++++-
  cmd/unreal-agent-runner/main.go   |  11 ++++
- 13 files changed, 443 insertions(+), 10 deletions(-)
+ 13 files changed, 457 insertions(+), 10 deletions(-)
  create mode 100644 .gitattributes
  create mode 100644 .github/CODEOWNERS
  create mode 100644 .github/workflows/review.yml
  create mode 100644 .golangci.yml
 
 diff --git a/.dockerignore b/.dockerignore
-index 01bb2db..420d260 100644
 --- a/.dockerignore
 +++ b/.dockerignore
 @@ -7,4 +7,6 @@
@@ -38,7 +36,6 @@ index 01bb2db..420d260 100644
  !LICENSE
 diff --git a/.gitattributes b/.gitattributes
 new file mode 100644
-index 0000000..9986eb4
 --- /dev/null
 +++ b/.gitattributes
 @@ -0,0 +1,3 @@
@@ -47,7 +44,6 @@ index 0000000..9986eb4
 +tools/formal/models/implementation/enums/SOURCE.bend whitespace=-blank-at-eof
 diff --git a/.github/CODEOWNERS b/.github/CODEOWNERS
 new file mode 100644
-index 0000000..305e8ec
 --- /dev/null
 +++ b/.github/CODEOWNERS
 @@ -0,0 +1,14 @@
@@ -66,10 +62,9 @@ index 0000000..305e8ec
 +/go.mod @0x7067
 +/go.sum @0x7067
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 7ccb017..9c38280 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -90,3 +90,82 @@ jobs:
+@@ -90,3 +90,96 @@ jobs:
        - run: make -C benchmarks/harbor smoke BUNDLE=../../bin/harbor/ci
        - run: docker build -t unreal-agent-ci .
        - run: docker run --rm unreal-agent-ci -h
@@ -132,6 +127,20 @@ index 7ccb017..9c38280 100644
 +          make install-review-lint
 +          make review-lint
 +
++  generated-fresh:
++    name: Generated files match
++    runs-on: ubuntu-24.04
++    timeout-minutes: 10
++    permissions:
++      contents: read
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          persist-credentials: false
++          fetch-depth: 0
++      - name: Regenerate patches and coverage
++        run: script/check-generated.sh
++
 +  upstream-intact:
 +    name: Upstream intact
 +    runs-on: ubuntu-24.04
@@ -153,7 +162,6 @@ index 7ccb017..9c38280 100644
 +          VERIFY_REF: ${{ github.event.pull_request.head.sha || github.sha }}
 +        run: script/verify-upstream.sh
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 60c830a..5f15b34 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
 @@ -2,7 +2,9 @@ name: Release
@@ -215,7 +223,6 @@ index 60c830a..5f15b34 100644
            version: v2.18.2
 diff --git a/.github/workflows/review.yml b/.github/workflows/review.yml
 new file mode 100644
-index 0000000..d048bd6
 --- /dev/null
 +++ b/.github/workflows/review.yml
 @@ -0,0 +1,104 @@
@@ -324,7 +331,6 @@ index 0000000..d048bd6
 +        run: |
 +          "$RUNNER_TEMP/bin/unreal-agent-runner" review render github --pr "$PULL_REQUEST" "$RUNNER_TEMP/findings/findings.jsonl"
 diff --git a/.gitignore b/.gitignore
-index 3d596c6..c698896 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -17,3 +17,7 @@ __pycache__/
@@ -337,7 +343,6 @@ index 3d596c6..c698896 100644
 +/bb-plugin/package-lock.json
 diff --git a/.golangci.yml b/.golangci.yml
 new file mode 100644
-index 0000000..465b36c
 --- /dev/null
 +++ b/.golangci.yml
 @@ -0,0 +1,36 @@
@@ -378,7 +383,6 @@ index 0000000..465b36c
 +      local-prefixes:
 +        - github.com/unreallabsai/unreal-agent
 diff --git a/.goreleaser.yaml b/.goreleaser.yaml
-index 9df8a75..3fe1936 100644
 --- a/.goreleaser.yaml
 +++ b/.goreleaser.yaml
 @@ -21,6 +21,8 @@ builds:
@@ -439,7 +443,6 @@ index 9df8a75..3fe1936 100644
      custom_block: |
        binary "unreal-agent-tui", target: "unreal-agent"
 diff --git a/Dockerfile b/Dockerfile
-index ca4c3f6..d622126 100644
 --- a/Dockerfile
 +++ b/Dockerfile
 @@ -5,6 +5,7 @@ RUN go mod download
@@ -451,7 +454,6 @@ index ca4c3f6..d622126 100644
  
  # Debian 13.7 (trixie), image build 2026-09-18.
 diff --git a/Makefile b/Makefile
-index 44a1d48..8d49464 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -1,4 +1,13 @@
@@ -555,7 +557,6 @@ index 44a1d48..8d49464 100644
 +		brew install --cask $(LOCAL_TAP)/unreal-agent; \
 +	fi
 diff --git a/cmd/unreal-agent-runner/README.md b/cmd/unreal-agent-runner/README.md
-index f12f8e9..a0a1ffc 100644
 --- a/cmd/unreal-agent-runner/README.md
 +++ b/cmd/unreal-agent-runner/README.md
 @@ -45,11 +45,69 @@ unreal-agent-runner < request.json
@@ -630,7 +631,6 @@ index f12f8e9..a0a1ffc 100644
  
  The `unrea1labs/unreal-agent` image supports Linux on AMD64 and ARM64. Run it
 diff --git a/cmd/unreal-agent-runner/main.go b/cmd/unreal-agent-runner/main.go
-index e9ca948..9db9c03 100644
 --- a/cmd/unreal-agent-runner/main.go
 +++ b/cmd/unreal-agent-runner/main.go
 @@ -2,11 +2,22 @@
