@@ -47,16 +47,34 @@ Day to day, work on `main` as usual. When the fork changes, regenerate and commi
 series:
 
 ```sh
-script/refresh-patches.sh
+python3 tools/formal/models/check_coverage.py --refresh
+FORK_REF=HEAD script/refresh-patches.sh
 script/verify-upstream.sh
-git add patches && git commit -m "Refresh patch series"
+git add patches tools/formal/models/coverage.json && git commit -m "Refresh patch series"
 ```
 
-`refresh-patches.sh` derives the series from the current fork tree, one commit per
-bucket, and writes `patches/NNNN-*.patch` with `git format-patch` metadata. It refuses to
-run with a dirty tree and **refuses to drop work**: any changed path that no bucket
-claims is an error, with the list of unassigned paths. Assign new paths in
-`bucket_paths` inside the script and describe the bucket here.
+`refresh-patches.sh` derives the series from `HEAD` (override with `FORK_REF`), one
+commit per bucket. The mailbox is pinned: author `unreal-agent <fork@unreal-agent.invalid>`,
+the upstream pin's committer date, `--no-signature`, `--zero-commit`, Myers diffs with
+renames off, and no `index` lines. `git apply` uses the hunks; abbreviated blob ids
+would change as the object store grows. Hooks are disabled for the synthetic commits,
+because `git commit --no-verify` still runs `prepare-commit-msg`. Regenerating an
+unchanged `HEAD` is a no-op.
+
+`tools/formal/models/coverage.json` records content hashes of the Go sources. Refreshing
+it on an unchanged tree is a no-op; it has no timestamps or commit ids.
+
+`script/check-generated.sh` runs both regenerations and fails if either file changes.
+The failure names the command to run. CI runs it as "Generated files match".
+
+The script refuses to run with a dirty tree and **refuses to drop work**: any changed
+path that no bucket claims is an error, with the list of unassigned paths. Assign new
+paths in `bucket_paths` inside the script and describe the bucket here.
+
+| Drift | What fails | Command the error names |
+| --- | --- | --- |
+| `patches/*.patch` | `script/check-generated.sh` | `FORK_REF=HEAD script/refresh-patches.sh` |
+| `tools/formal/models/coverage.json` | `script/check-generated.sh` | `python3 tools/formal/models/check_coverage.py --refresh` |
 
 ## Syncing with upstream
 

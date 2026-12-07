@@ -4,6 +4,10 @@
 # Invariant enforced by script/verify-upstream.sh:
 #   apply(script/upstream-pin, patches/*.patch) == FORK_REF (ignoring patches/)
 #
+# The series is a pure function of that pair. Regenerating an unchanged
+# FORK_REF rewrites each patches/*.patch byte-for-byte: pinned author and
+# date, no hooks, --zero-commit, --no-signature, and no index lines.
+#
 # The series is ordered and split into buckets so that a rebase conflict is
 # isolated to the bucket that owns the file. Add changed paths to a bucket here
 # when you add new work; the script refuses to run if any changed path is not
@@ -13,16 +17,25 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-FORK_REF=${FORK_REF:-main}
+# Resolved to a commit now. Inside the pin worktree, HEAD is the pin, not the fork.
+requested_ref=${FORK_REF:-HEAD}
+FORK_REF=$(git rev-parse --verify "${requested_ref}^{commit}") || {
+	printf 'refresh-patches: fork ref %s does not exist\n' "$requested_ref" >&2
+	exit 1
+}
 
 die() { printf 'refresh-patches: %s\n' "$*" >&2; exit 1; }
+
+# git apply uses the hunks. Abbreviated index lines grow with the object store
+# and would rewrite every patch on an unchanged tree.
+strip_index_lines() {
+	sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+([ \t][0-7]+)?$/d'
+}
 
 pin=$(tr -d '[:space:]' < script/upstream-pin)
 [ -n "$pin" ] || die "script/upstream-pin is empty"
 git cat-file -e "${pin}^{commit}" 2>/dev/null ||
 	die "pinned commit $pin is not in this repository; run: git fetch upstream --tags"
-git rev-parse --verify "${FORK_REF}^{commit}" >/dev/null 2>&1 ||
-	die "fork ref $FORK_REF does not exist"
 
 if ! git diff --quiet || ! git diff --cached --quiet; then
 	die "working tree has staged or unstaged changes; commit them first"
@@ -136,7 +149,7 @@ git worktree add --detach "$tmp/tree" "$pin" >/dev/null
 
 # Fixed to the pinned base so repeated refreshes are byte-stable.
 date=$(git show -s --format=%cI "$pin")
-mkdir -p "$root/patches"
+mkdir -p "$root/patches" "$tmp/hooks"
 rm -f "$root/patches"/*.patch
 
 (
@@ -161,10 +174,32 @@ rm -f "$root/patches"/*.patch
 			continue
 		fi
 		message_for "$name" >"$tmp/message"
-		GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date \
-			git commit -q --no-verify -F "$tmp/message"
-		git format-patch -1 HEAD --stdout --no-signature >"$root/patches/$name.patch"
+		# --no-verify does not skip prepare-commit-msg, which would append a
+		# machine-specific trailer and change every patch. The empty hooks
+		# path is the whole disable. Identity and the diff algorithm are pinned
+		# so a local user.name or diff.algorithm cannot move hunk line numbers.
+		LC_ALL=C \
+			GIT_AUTHOR_NAME=unreal-agent \
+			GIT_AUTHOR_EMAIL=fork@unreal-agent.invalid \
+			GIT_COMMITTER_NAME=unreal-agent \
+			GIT_COMMITTER_EMAIL=fork@unreal-agent.invalid \
+			GIT_AUTHOR_DATE="$date" \
+			GIT_COMMITTER_DATE="$date" \
+			git -c core.hooksPath="$tmp/hooks" -c commit.gpgsign=false \
+			commit -q --no-verify --no-gpg-sign -F "$tmp/message"
+		LC_ALL=C git \
+			-c diff.algorithm=myers \
+			-c diff.context=3 \
+			-c diff.renames=false \
+			-c diff.mnemonicPrefix=false \
+			-c diff.noprefix=false \
+			-c diff.suppressBlankEmpty=false \
+			-c core.quotePath=false \
+			-c format.useAutoBase=false \
+			-c format.signature= \
+			format-patch -1 HEAD --stdout --no-signature --zero-commit --no-base \
+			| strip_index_lines >"$root/patches/$name.patch"
 	done
 )
 
-printf 'refresh-patches: wrote %s patch file(s) from %s\n' "$(ls -1 "$root/patches"/*.patch 2>/dev/null | wc -l | tr -d ' ')" "$FORK_REF"
+printf 'refresh-patches: wrote %s patch file(s) from %s (%s)\n' "$(ls -1 "$root/patches"/*.patch 2>/dev/null | wc -l | tr -d ' ')" "$requested_ref" "$FORK_REF"
