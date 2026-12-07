@@ -4,7 +4,8 @@
 # patches/*.patch is a pure function of script/upstream-pin and HEAD.
 # tools/formal/models/coverage.json is a pure function of the Go sources and
 # the classifications already recorded in the ledger. Neither file may carry
-# a commit hash, a date, an author, or an abbreviated blob id.
+# a commit hash, a date, or an author. git diff ignores untracked files, so
+# a missing patch that regeneration creates would otherwise pass.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -17,14 +18,16 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
 fi
 
 python3 tools/formal/models/check_coverage.py --refresh
-if ! git diff --quiet -- tools/formal/models/coverage.json; then
-	git diff --stat -- tools/formal/models/coverage.json >&2
+coverage_drift=$(git status --porcelain -- tools/formal/models/coverage.json)
+if [ -n "$coverage_drift" ]; then
+	printf '%s\n' "$coverage_drift" >&2
 	die "coverage.json drifted. Run: python3 tools/formal/models/check_coverage.py --refresh"
 fi
 
 FORK_REF=HEAD script/refresh-patches.sh
-if ! git diff --quiet -- patches; then
-	git diff --stat -- patches >&2
+patches_drift=$(git status --porcelain -- patches)
+if [ -n "$patches_drift" ]; then
+	printf '%s\n' "$patches_drift" >&2
 	die "patches drifted. Run: FORK_REF=HEAD script/refresh-patches.sh"
 fi
 

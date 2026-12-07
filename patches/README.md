@@ -55,11 +55,13 @@ git add patches tools/formal/models/coverage.json && git commit -m "Refresh patc
 
 `refresh-patches.sh` derives the series from `HEAD` (override with `FORK_REF`), one
 commit per bucket. The mailbox is pinned: author `unreal-agent <fork@unreal-agent.invalid>`,
-the upstream pin's committer date, `--no-signature`, `--zero-commit`, Myers diffs with
-renames off, and no `index` lines. `git apply` uses the hunks; abbreviated blob ids
-would change as the object store grows. Hooks are disabled for the synthetic commits,
-because `git commit --no-verify` still runs `prepare-commit-msg`. Regenerating an
-unchanged `HEAD` is a no-op.
+the upstream pin's committer date, `--no-signature`, `--no-signoff`, `--zero-commit`,
+and Myers diffs with renames off. Those flags are set on the command, so a local
+`format.signOff`, `format.subjectPrefix`, or `diff.algorithm` cannot change the bytes.
+Text diffs omit `index` lines, because abbreviated blob ids grow with the object store.
+Binary diffs keep full 40-digit blob ids; `git apply` rejects a binary delta without
+them. Hooks are disabled for the synthetic commits, because `git commit --no-verify`
+still runs `prepare-commit-msg`. Regenerating an unchanged `HEAD` is a no-op.
 
 `tools/formal/models/coverage.json` records content hashes of the Go sources. Refreshing
 it on an unchanged tree is a no-op; it has no timestamps or commit ids.

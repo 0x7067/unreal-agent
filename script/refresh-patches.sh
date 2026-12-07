@@ -6,7 +6,9 @@
 #
 # The series is a pure function of that pair. Regenerating an unchanged
 # FORK_REF rewrites each patches/*.patch byte-for-byte: pinned author and
-# date, no hooks, --zero-commit, --no-signature, and no index lines.
+# date, no hooks, and format-patch options that ignore local git config.
+# Text diffs omit index lines. Binary diffs keep full blob ids, because
+# git apply rejects a binary delta that has none.
 #
 # The series is ordered and split into buckets so that a rebase conflict is
 # isolated to the bucket that owns the file. Add changed paths to a bucket here
@@ -26,10 +28,38 @@ FORK_REF=$(git rev-parse --verify "${requested_ref}^{commit}") || {
 
 die() { printf 'refresh-patches: %s\n' "$*" >&2; exit 1; }
 
-# git apply uses the hunks. Abbreviated index lines grow with the object store
-# and would rewrite every patch on an unchanged tree.
-strip_index_lines() {
-	sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+([ \t][0-7]+)?$/d'
+# Text diffs do not need index lines, and abbreviated blob ids grow with the
+# object store. A binary delta is not a patch git apply will accept without
+# the index line, so those lines stay. --full-index makes them 40 hex digits.
+strip_text_index_lines() {
+	awk '
+		function is_index(line) {
+			return line ~ /^index [0-9a-f][0-9a-f]*\.\.[0-9a-f][0-9a-f]*/
+		}
+		NR == 1 { prev = $0; next }
+		{
+			if (is_index(prev) && $0 !~ /^GIT binary patch$/)
+				prev = $0
+			else {
+				print prev
+				prev = $0
+			}
+		}
+		END { if (NR) print prev }
+	'
+}
+
+# Command-line -c wins over repo config. Ambient GIT_CONFIG_* injections do not.
+without_injected_config() {
+	local n=${GIT_CONFIG_COUNT:-0} i=0 args=()
+	if [ "$n" -gt 0 ]; then
+		args+=(-u GIT_CONFIG_COUNT)
+		while [ "$i" -lt "$n" ]; do
+			args+=(-u "GIT_CONFIG_KEY_$i" -u "GIT_CONFIG_VALUE_$i")
+			i=$((i + 1))
+		done
+	fi
+	env "${args[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$@"
 }
 
 pin=$(tr -d '[:space:]' < script/upstream-pin)
@@ -187,18 +217,36 @@ rm -f "$root/patches"/*.patch
 			GIT_COMMITTER_DATE="$date" \
 			git -c core.hooksPath="$tmp/hooks" -c commit.gpgsign=false \
 			commit -q --no-verify --no-gpg-sign -F "$tmp/message"
-		LC_ALL=C git \
+		# -c overrides repo and global config. Clearing GIT_CONFIG_* drops
+		# ambient injections (this environment sets core.quotePath that way).
+		# --no-signoff is required: format.signOff appends the current
+		# committer and --no-signature does not disable it.
+		without_injected_config LC_ALL=C git \
 			-c diff.algorithm=myers \
 			-c diff.context=3 \
 			-c diff.renames=false \
 			-c diff.mnemonicPrefix=false \
 			-c diff.noprefix=false \
 			-c diff.suppressBlankEmpty=false \
+			-c diff.indentHeuristic=true \
+			-c diff.srcPrefix=a/ \
+			-c diff.dstPrefix=b/ \
+			-c diff.external= \
 			-c core.quotePath=false \
+			-c format.signOff=false \
+			-c format.subjectPrefix=PATCH \
+			-c format.numbered=false \
+			-c format.from=false \
+			-c format.notes= \
+			-c format.headers= \
+			-c format.encodeEmailHeaders=false \
 			-c format.useAutoBase=false \
 			-c format.signature= \
-			format-patch -1 HEAD --stdout --no-signature --zero-commit --no-base \
-			| strip_index_lines >"$root/patches/$name.patch"
+			format-patch -1 HEAD --stdout --full-index \
+			--no-signature --zero-commit --no-base \
+			--no-signoff --no-numbered --subject-prefix=PATCH \
+			--no-force-in-body-from \
+			| strip_text_index_lines >"$root/patches/$name.patch"
 	done
 )
 
