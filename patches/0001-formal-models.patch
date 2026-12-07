@@ -1,5 +1,5 @@
-From 17d3a8bda88a18fd763105bcc26b7fdf3cfc1c5c Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] formal: add Bend models, source-linked contracts, and proof
  tooling
@@ -276,7 +276,6 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
 
 diff --git a/LAWS.bend b/LAWS.bend
 new file mode 100644
-index 0000000..d2a3326
 --- /dev/null
 +++ b/LAWS.bend
 @@ -0,0 +1,16 @@
@@ -298,7 +297,6 @@ index 0000000..d2a3326
 +import ./tools/formal/models/history/enums/LAWS.bend as HistoricalSourcePredicatesLaws
 diff --git a/PROOF.bend b/PROOF.bend
 new file mode 100644
-index 0000000..eb6cae1
 --- /dev/null
 +++ b/PROOF.bend
 @@ -0,0 +1,17 @@
@@ -321,7 +319,6 @@ index 0000000..eb6cae1
 +import ./tools/formal/models/history/enums/PROOF.bend as HistoricalSourcePredicatesProofs
 diff --git a/tools/formal/apienums/check.py b/tools/formal/apienums/check.py
 new file mode 100644
-index 0000000..d8040d5
 --- /dev/null
 +++ b/tools/formal/apienums/check.py
 @@ -0,0 +1,147 @@
@@ -474,7 +471,6 @@ index 0000000..d8040d5
 +    sys.exit(main())
 diff --git a/tools/formal/apienums/extract.go b/tools/formal/apienums/extract.go
 new file mode 100644
-index 0000000..3813e05
 --- /dev/null
 +++ b/tools/formal/apienums/extract.go
 @@ -0,0 +1,389 @@
@@ -869,7 +865,6 @@ index 0000000..3813e05
 +}
 diff --git a/tools/formal/apienums/test.py b/tools/formal/apienums/test.py
 new file mode 100644
-index 0000000..a8319f1
 --- /dev/null
 +++ b/tools/formal/apienums/test.py
 @@ -0,0 +1,307 @@
@@ -1182,7 +1177,6 @@ index 0000000..a8319f1
 +    unittest.main()
 diff --git a/tools/formal/completion.py b/tools/formal/completion.py
 new file mode 100644
-index 0000000..2f03a4c
 --- /dev/null
 +++ b/tools/formal/completion.py
 @@ -0,0 +1,97 @@
@@ -1285,7 +1279,6 @@ index 0000000..2f03a4c
 +    sys.exit(main())
 diff --git a/tools/formal/gosource/check.py b/tools/formal/gosource/check.py
 new file mode 100644
-index 0000000..4210b2d
 --- /dev/null
 +++ b/tools/formal/gosource/check.py
 @@ -0,0 +1,194 @@
@@ -1485,7 +1478,6 @@ index 0000000..4210b2d
 +    sys.exit(main())
 diff --git a/tools/formal/gosource/extract.go b/tools/formal/gosource/extract.go
 new file mode 100644
-index 0000000..6caadc8
 --- /dev/null
 +++ b/tools/formal/gosource/extract.go
 @@ -0,0 +1,538 @@
@@ -2029,7 +2021,6 @@ index 0000000..6caadc8
 +}
 diff --git a/tools/formal/gosource/test.py b/tools/formal/gosource/test.py
 new file mode 100644
-index 0000000..520c64b
 --- /dev/null
 +++ b/tools/formal/gosource/test.py
 @@ -0,0 +1,320 @@
@@ -2355,7 +2346,6 @@ index 0000000..520c64b
 +    unittest.main()
 diff --git a/tools/formal/inventory/main.go b/tools/formal/inventory/main.go
 new file mode 100644
-index 0000000..0a52f96
 --- /dev/null
 +++ b/tools/formal/inventory/main.go
 @@ -0,0 +1,162 @@
@@ -2523,7 +2513,6 @@ index 0000000..0a52f96
 +}
 diff --git a/tools/formal/models/check_coverage.py b/tools/formal/models/check_coverage.py
 new file mode 100644
-index 0000000..2ea0e32
 --- /dev/null
 +++ b/tools/formal/models/check_coverage.py
 @@ -0,0 +1,138 @@
@@ -2667,7 +2656,6 @@ index 0000000..2ea0e32
 +    sys.exit(main())
 diff --git a/tools/formal/models/coordinator-dispatch/CoordinatorDispatch.tla b/tools/formal/models/coordinator-dispatch/CoordinatorDispatch.tla
 new file mode 100644
-index 0000000..4b962de
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/CoordinatorDispatch.tla
 @@ -0,0 +1,203 @@
@@ -2876,7 +2864,6 @@ index 0000000..4b962de
 +=============================================================================
 diff --git a/tools/formal/models/coordinator-dispatch/bend/LAWS.bend b/tools/formal/models/coordinator-dispatch/bend/LAWS.bend
 new file mode 100644
-index 0000000..ce62902
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/LAWS.bend
 @@ -0,0 +1,133 @@
@@ -3015,7 +3002,6 @@ index 0000000..ce62902
 +  {P.badCommit(P.next(P.fixed(), P.Tick{}, P.Core{P.Add{}, P.One{}, False{}, P.ready(), P.ready(), True{}, P.noneAdded(), False{}, False{}})) == True{} : Bool}
 diff --git a/tools/formal/models/coordinator-dispatch/bend/PROOF.bend b/tools/formal/models/coordinator-dispatch/bend/PROOF.bend
 new file mode 100644
-index 0000000..3276dcb
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/PROOF.bend
 @@ -0,0 +1,156 @@
@@ -3177,7 +3163,6 @@ index 0000000..3276dcb
 +def Laws.product_uncommitted_add_is_not_tautologically_safe(): {==}
 diff --git a/tools/formal/models/coordinator-dispatch/bend/certificate.bend b/tools/formal/models/coordinator-dispatch/bend/certificate.bend
 new file mode 100644
-index 0000000..31bf4a5
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/certificate.bend
 @@ -0,0 +1,436 @@
@@ -3619,7 +3604,6 @@ index 0000000..31bf4a5
 +  &i: Index -> {decode(i) == s : P.Core}
 diff --git a/tools/formal/models/coordinator-dispatch/bend/check.sh b/tools/formal/models/coordinator-dispatch/bend/check.sh
 new file mode 100755
-index 0000000..ccfd75a
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/check.sh
 @@ -0,0 +1,42 @@
@@ -3667,7 +3651,6 @@ index 0000000..ccfd75a
 +done
 diff --git a/tools/formal/models/coordinator-dispatch/bend/closure.bend b/tools/formal/models/coordinator-dispatch/bend/closure.bend
 new file mode 100644
-index 0000000..7b9dff0
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/closure.bend
 @@ -0,0 +1,2813 @@
@@ -6486,7 +6469,6 @@ index 0000000..7b9dff0
 +    case C.S211{}: {==}
 diff --git a/tools/formal/models/coordinator-dispatch/bend/generate_certificate.py b/tools/formal/models/coordinator-dispatch/bend/generate_certificate.py
 new file mode 100644
-index 0000000..2a6d24c
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/generate_certificate.py
 @@ -0,0 +1,151 @@
@@ -6643,7 +6625,6 @@ index 0000000..2a6d24c
 +if __name__ == '__main__': main()
 diff --git a/tools/formal/models/coordinator-dispatch/bend/model.bend b/tools/formal/models/coordinator-dispatch/bend/model.bend
 new file mode 100644
-index 0000000..2ab2365
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/model.bend
 @@ -0,0 +1,173 @@
@@ -6822,7 +6803,6 @@ index 0000000..2ab2365
 +    case e <> rest: run(rest, step(e, s))
 diff --git a/tools/formal/models/coordinator-dispatch/bend/product.bend b/tools/formal/models/coordinator-dispatch/bend/product.bend
 new file mode 100644
-index 0000000..a41b34d
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/product.bend
 @@ -0,0 +1,343 @@
@@ -7171,7 +7151,6 @@ index 0000000..a41b34d
 +    case Core{_, _, _, _, _, _, _, _, bk}: bk
 diff --git a/tools/formal/models/coordinator-dispatch/bend/witnesses.bend b/tools/formal/models/coordinator-dispatch/bend/witnesses.bend
 new file mode 100644
-index 0000000..8cd5c69
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/bend/witnesses.bend
 @@ -0,0 +1,45 @@
@@ -7222,7 +7201,6 @@ index 0000000..8cd5c69
 +  P.Core{P.Guard{}, P.One{}, True{}, P.Snapshots{P.Ready{}, P.Terminal{}}, P.Snapshots{P.Ready{}, P.Terminal{}}, True{}, P.Flags{False{}, False{}}, False{}, False{}}
 diff --git a/tools/formal/models/coordinator-dispatch/check.sh b/tools/formal/models/coordinator-dispatch/check.sh
 new file mode 100755
-index 0000000..efdf774
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/check.sh
 @@ -0,0 +1,51 @@
@@ -7279,7 +7257,6 @@ index 0000000..efdf774
 +echo 'All bounded safety checks and three expected counterexamples verified.'
 diff --git a/tools/formal/models/coordinator-dispatch/fixed.cfg b/tools/formal/models/coordinator-dispatch/fixed.cfg
 new file mode 100644
-index 0000000..f5653d5
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/fixed.cfg
 @@ -0,0 +1,8 @@
@@ -7293,7 +7270,6 @@ index 0000000..f5653d5
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coordinator-dispatch/skip-latest-overlay.cfg b/tools/formal/models/coordinator-dispatch/skip-latest-overlay.cfg
 new file mode 100644
-index 0000000..83492d3
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/skip-latest-overlay.cfg
 @@ -0,0 +1,8 @@
@@ -7307,7 +7283,6 @@ index 0000000..83492d3
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coordinator-dispatch/skip-status-commit.cfg b/tools/formal/models/coordinator-dispatch/skip-status-commit.cfg
 new file mode 100644
-index 0000000..01921fc
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/skip-status-commit.cfg
 @@ -0,0 +1,8 @@
@@ -7321,7 +7296,6 @@ index 0000000..01921fc
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coordinator-dispatch/skip-terminal-guard.cfg b/tools/formal/models/coordinator-dispatch/skip-terminal-guard.cfg
 new file mode 100644
-index 0000000..c16c7be
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/skip-terminal-guard.cfg
 @@ -0,0 +1,8 @@
@@ -7335,7 +7309,6 @@ index 0000000..c16c7be
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/coverage.json b/tools/formal/models/coverage.json
 new file mode 100644
-index 0000000..f562123
 --- /dev/null
 +++ b/tools/formal/models/coverage.json
 @@ -0,0 +1,389 @@
@@ -7730,7 +7703,6 @@ index 0000000..f562123
 +}
 diff --git a/tools/formal/models/handoff/.gitignore b/tools/formal/models/handoff/.gitignore
 new file mode 100644
-index 0000000..42ecc16
 --- /dev/null
 +++ b/tools/formal/models/handoff/.gitignore
 @@ -0,0 +1,2 @@
@@ -7738,7 +7710,6 @@ index 0000000..42ecc16
 +/lean/.lake/
 diff --git a/tools/formal/models/handoff/bend/LAWS.bend b/tools/formal/models/handoff/bend/LAWS.bend
 new file mode 100644
-index 0000000..a9ecf6b
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/LAWS.bend
 @@ -0,0 +1,178 @@
@@ -7922,7 +7893,6 @@ index 0000000..a9ecf6b
 +  A.Le(C.accepted(s), C.accepted(C.step(s, event)))
 diff --git a/tools/formal/models/handoff/bend/PROOF.bend b/tools/formal/models/handoff/bend/PROOF.bend
 new file mode 100644
-index 0000000..71f2096
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/PROOF.bend
 @@ -0,0 +1,499 @@
@@ -8427,7 +8397,6 @@ index 0000000..71f2096
 +  CP.acceptedStep(s, event)
 diff --git a/tools/formal/models/handoff/bend/arithmetic.bend b/tools/formal/models/handoff/bend/arithmetic.bend
 new file mode 100644
-index 0000000..2de749b
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/arithmetic.bend
 @@ -0,0 +1,161 @@
@@ -8594,7 +8563,6 @@ index 0000000..2de749b
 +  lengthDown(h)
 diff --git a/tools/formal/models/handoff/bend/composed-proof.bend b/tools/formal/models/handoff/bend/composed-proof.bend
 new file mode 100644
-index 0000000..d3af224
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/composed-proof.bend
 @@ -0,0 +1,319 @@
@@ -8919,7 +8887,6 @@ index 0000000..d3af224
 +      A.refl(C.accepted(s))
 diff --git a/tools/formal/models/handoff/bend/composed.bend b/tools/formal/models/handoff/bend/composed.bend
 new file mode 100644
-index 0000000..ca6eb80
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/composed.bend
 @@ -0,0 +1,206 @@
@@ -9131,7 +9098,6 @@ index 0000000..ca6eb80
 +  b
 diff --git a/tools/formal/models/handoff/bend/generation.bend b/tools/formal/models/handoff/bend/generation.bend
 new file mode 100644
-index 0000000..2c7f72b
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/generation.bend
 @@ -0,0 +1,146 @@
@@ -9283,7 +9249,6 @@ index 0000000..2c7f72b
 +  Sigma<&2, &2, Own(s), _ => StatusSafe(s)>
 diff --git a/tools/formal/models/handoff/bend/inbox.bend b/tools/formal/models/handoff/bend/inbox.bend
 new file mode 100644
-index 0000000..b5e5add
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/inbox.bend
 @@ -0,0 +1,106 @@
@@ -9395,7 +9360,6 @@ index 0000000..b5e5add
 +  Sigma<&2, &2, {order(s) == accounted(s) : List<&2, Nat>}, _ => Sigma<&2, &2, {L.unique(seen) == True{} : Bool}, _ => phaseSafe(s)>>
 diff --git a/tools/formal/models/handoff/bend/journal.bend b/tools/formal/models/handoff/bend/journal.bend
 new file mode 100644
-index 0000000..4e0a05a
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/journal.bend
 @@ -0,0 +1,77 @@
@@ -9478,7 +9442,6 @@ index 0000000..4e0a05a
 +  Bool.or(Bool.not(L.contains(id, acknowledged(s))), L.contains(id, persisted(s)))
 diff --git a/tools/formal/models/handoff/bend/lists.bend b/tools/formal/models/handoff/bend/lists.bend
 new file mode 100644
-index 0000000..fb72db1
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/lists.bend
 @@ -0,0 +1,45 @@
@@ -9529,7 +9492,6 @@ index 0000000..fb72db1
 +      {==}
 diff --git a/tools/formal/models/handoff/bend/mutants.bend b/tools/formal/models/handoff/bend/mutants.bend
 new file mode 100644
-index 0000000..a260671
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/mutants.bend
 @@ -0,0 +1,50 @@
@@ -9585,7 +9547,6 @@ index 0000000..a260671
 +  [C.Submit{}, C.Submit{}, C.Write{C.Delivered{}}, C.Persist{}, C.Write{C.Delivered{}}, C.Persist{}, C.Control{G.Begin{}}, C.Control{G.ProbeOK{}}, C.Control{G.Fence{}}, C.Control{G.Quiesce{}}, C.Control{G.Exit{}}, C.Control{G.Launch{1n}}, C.Write{C.Delivered{}}, C.Persist{}]
 diff --git a/tools/formal/models/handoff/bend/reload-proof.bend b/tools/formal/models/handoff/bend/reload-proof.bend
 new file mode 100644
-index 0000000..38b3ed7
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/reload-proof.bend
 @@ -0,0 +1,148 @@
@@ -9739,7 +9700,6 @@ index 0000000..38b3ed7
 +      probeSafeExpected(host)
 diff --git a/tools/formal/models/handoff/bend/reload.bend b/tools/formal/models/handoff/bend/reload.bend
 new file mode 100644
-index 0000000..b43ff2d
 --- /dev/null
 +++ b/tools/formal/models/handoff/bend/reload.bend
 @@ -0,0 +1,182 @@
@@ -9927,7 +9887,6 @@ index 0000000..b43ff2d
 +    case e <> rest: mutantRun(rest, v, mutantStep(s, v, e))
 diff --git a/tools/formal/models/handoff/lean/Handoff.lean b/tools/formal/models/handoff/lean/Handoff.lean
 new file mode 100644
-index 0000000..bbe1344
 --- /dev/null
 +++ b/tools/formal/models/handoff/lean/Handoff.lean
 @@ -0,0 +1,2 @@
@@ -9935,7 +9894,6 @@ index 0000000..bbe1344
 +import Handoff.Invariants
 diff --git a/tools/formal/models/handoff/lean/Handoff/Invariants.lean b/tools/formal/models/handoff/lean/Handoff/Invariants.lean
 new file mode 100644
-index 0000000..383c105
 --- /dev/null
 +++ b/tools/formal/models/handoff/lean/Handoff/Invariants.lean
 @@ -0,0 +1,173 @@
@@ -10114,7 +10072,6 @@ index 0000000..383c105
 +end Handoff
 diff --git a/tools/formal/models/handoff/lean/Handoff/Model.lean b/tools/formal/models/handoff/lean/Handoff/Model.lean
 new file mode 100644
-index 0000000..f9163d0
 --- /dev/null
 +++ b/tools/formal/models/handoff/lean/Handoff/Model.lean
 @@ -0,0 +1,456 @@
@@ -10576,7 +10533,6 @@ index 0000000..f9163d0
 +end Handoff
 diff --git a/tools/formal/models/handoff/lean/lake-manifest.json b/tools/formal/models/handoff/lean/lake-manifest.json
 new file mode 100644
-index 0000000..3a998be
 --- /dev/null
 +++ b/tools/formal/models/handoff/lean/lake-manifest.json
 @@ -0,0 +1,6 @@
@@ -10588,7 +10544,6 @@ index 0000000..3a998be
 + "fixedToolchain": false}
 diff --git a/tools/formal/models/handoff/lean/lakefile.toml b/tools/formal/models/handoff/lean/lakefile.toml
 new file mode 100644
-index 0000000..c5cdd7f
 --- /dev/null
 +++ b/tools/formal/models/handoff/lean/lakefile.toml
 @@ -0,0 +1,5 @@
@@ -10599,14 +10554,12 @@ index 0000000..c5cdd7f
 +name = "Handoff"
 diff --git a/tools/formal/models/handoff/lean/lean-toolchain b/tools/formal/models/handoff/lean/lean-toolchain
 new file mode 100644
-index 0000000..a6aff06
 --- /dev/null
 +++ b/tools/formal/models/handoff/lean/lean-toolchain
 @@ -0,0 +1 @@
 +leanprover/lean4:v4.35.0
 diff --git a/tools/formal/models/handoff/tla/Handoff.tla b/tools/formal/models/handoff/tla/Handoff.tla
 new file mode 100644
-index 0000000..52c9fe7
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/Handoff.tla
 @@ -0,0 +1,421 @@
@@ -11033,7 +10986,6 @@ index 0000000..52c9fe7
 +=============================================================================
 diff --git a/tools/formal/models/handoff/tla/InboxFence.tla b/tools/formal/models/handoff/tla/InboxFence.tla
 new file mode 100644
-index 0000000..7859056
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/InboxFence.tla
 @@ -0,0 +1,140 @@
@@ -11179,7 +11131,6 @@ index 0000000..7859056
 +=============================================================================
 diff --git a/tools/formal/models/handoff/tla/check.sh b/tools/formal/models/handoff/tla/check.sh
 new file mode 100755
-index 0000000..9119b90
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/check.sh
 @@ -0,0 +1,83 @@
@@ -11268,7 +11219,6 @@ index 0000000..9119b90
 +echo "All handoff/inbox configurations produced their expected outcome."
 diff --git a/tools/formal/models/handoff/tla/handoff-corrected-status.cfg b/tools/formal/models/handoff/tla/handoff-corrected-status.cfg
 new file mode 100644
-index 0000000..e119374
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-corrected-status.cfg
 @@ -0,0 +1,4 @@
@@ -11278,7 +11228,6 @@ index 0000000..e119374
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-defect-input.cfg b/tools/formal/models/handoff/tla/handoff-defect-input.cfg
 new file mode 100644
-index 0000000..fce4879
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-defect-input.cfg
 @@ -0,0 +1,4 @@
@@ -11288,7 +11237,6 @@ index 0000000..fce4879
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-defect-status.cfg b/tools/formal/models/handoff/tla/handoff-defect-status.cfg
 new file mode 100644
-index 0000000..dccad39
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-defect-status.cfg
 @@ -0,0 +1,4 @@
@@ -11298,7 +11246,6 @@ index 0000000..dccad39
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-fixed.cfg b/tools/formal/models/handoff/tla/handoff-fixed.cfg
 new file mode 100644
-index 0000000..5bcc693
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-fixed.cfg
 @@ -0,0 +1,4 @@
@@ -11308,7 +11255,6 @@ index 0000000..5bcc693
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-early-launch.cfg b/tools/formal/models/handoff/tla/handoff-legacy-early-launch.cfg
 new file mode 100644
-index 0000000..8bd1cfb
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-early-launch.cfg
 @@ -0,0 +1,4 @@
@@ -11318,7 +11264,6 @@ index 0000000..8bd1cfb
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-no-busy-guard.cfg b/tools/formal/models/handoff/tla/handoff-legacy-no-busy-guard.cfg
 new file mode 100644
-index 0000000..b68f9bf
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-no-busy-guard.cfg
 @@ -0,0 +1,4 @@
@@ -11328,7 +11273,6 @@ index 0000000..b68f9bf
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-no-cas.cfg b/tools/formal/models/handoff/tla/handoff-legacy-no-cas.cfg
 new file mode 100644
-index 0000000..9ed750b
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-no-cas.cfg
 @@ -0,0 +1,4 @@
@@ -11338,7 +11282,6 @@ index 0000000..9ed750b
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-no-discard.cfg b/tools/formal/models/handoff/tla/handoff-legacy-no-discard.cfg
 new file mode 100644
-index 0000000..4cb956d
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-no-discard.cfg
 @@ -0,0 +1,4 @@
@@ -11348,7 +11291,6 @@ index 0000000..4cb956d
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-no-probe.cfg b/tools/formal/models/handoff/tla/handoff-legacy-no-probe.cfg
 new file mode 100644
-index 0000000..f5f1a17
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-no-probe.cfg
 @@ -0,0 +1,4 @@
@@ -11358,7 +11300,6 @@ index 0000000..f5f1a17
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-no-seed-no-guard.cfg b/tools/formal/models/handoff/tla/handoff-legacy-no-seed-no-guard.cfg
 new file mode 100644
-index 0000000..d157dac
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-no-seed-no-guard.cfg
 @@ -0,0 +1,4 @@
@@ -11368,7 +11309,6 @@ index 0000000..d157dac
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-legacy-no-seed.cfg b/tools/formal/models/handoff/tla/handoff-legacy-no-seed.cfg
 new file mode 100644
-index 0000000..a327f7a
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-legacy-no-seed.cfg
 @@ -0,0 +1,4 @@
@@ -11378,7 +11318,6 @@ index 0000000..a327f7a
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/handoff-reachable.cfg b/tools/formal/models/handoff/tla/handoff-reachable.cfg
 new file mode 100644
-index 0000000..34da080
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/handoff-reachable.cfg
 @@ -0,0 +1,4 @@
@@ -11388,7 +11327,6 @@ index 0000000..34da080
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/inbox-fixed.cfg b/tools/formal/models/handoff/tla/inbox-fixed.cfg
 new file mode 100644
-index 0000000..66afafa
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/inbox-fixed.cfg
 @@ -0,0 +1,4 @@
@@ -11398,7 +11336,6 @@ index 0000000..66afafa
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/inbox-legacy-thaw-abandons.cfg b/tools/formal/models/handoff/tla/inbox-legacy-thaw-abandons.cfg
 new file mode 100644
-index 0000000..a38339a
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/inbox-legacy-thaw-abandons.cfg
 @@ -0,0 +1,4 @@
@@ -11408,7 +11345,6 @@ index 0000000..a38339a
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/inbox-legacy-thaw-resets-dedup.cfg b/tools/formal/models/handoff/tla/inbox-legacy-thaw-resets-dedup.cfg
 new file mode 100644
-index 0000000..93e54ee
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/inbox-legacy-thaw-resets-dedup.cfg
 @@ -0,0 +1,4 @@
@@ -11418,7 +11354,6 @@ index 0000000..93e54ee
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/handoff/tla/inbox-reachable.cfg b/tools/formal/models/handoff/tla/inbox-reachable.cfg
 new file mode 100644
-index 0000000..56f0f02
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/inbox-reachable.cfg
 @@ -0,0 +1,4 @@
@@ -11428,7 +11363,6 @@ index 0000000..56f0f02
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/history/enums-sha256.json b/tools/formal/models/history/enums-sha256.json
 new file mode 100644
-index 0000000..829d526
 --- /dev/null
 +++ b/tools/formal/models/history/enums-sha256.json
 @@ -0,0 +1,8 @@
@@ -11442,7 +11376,6 @@ index 0000000..829d526
 +}
 diff --git a/tools/formal/models/history/enums/LAWS.bend b/tools/formal/models/history/enums/LAWS.bend
 new file mode 100644
-index 0000000..7ab1b01
 --- /dev/null
 +++ b/tools/formal/models/history/enums/LAWS.bend
 @@ -0,0 +1,168 @@
@@ -11616,7 +11549,6 @@ index 0000000..7ab1b01
 +  {S.coordinator_terminal([]) == False{} : Bool}
 diff --git a/tools/formal/models/history/enums/POLICY.bend b/tools/formal/models/history/enums/POLICY.bend
 new file mode 100644
-index 0000000..cee7a1f
 --- /dev/null
 +++ b/tools/formal/models/history/enums/POLICY.bend
 @@ -0,0 +1,98 @@
@@ -11720,7 +11652,6 @@ index 0000000..cee7a1f
 +  M.choose(M.byteEq(x, ready()) || M.byteEq(x, awaiting()), live_update(y), M.choose(M.byteEq(x, canceling()), cancel_update(y), False{}))
 diff --git a/tools/formal/models/history/enums/PROOF.bend b/tools/formal/models/history/enums/PROOF.bend
 new file mode 100644
-index 0000000..5de74a6
 --- /dev/null
 +++ b/tools/formal/models/history/enums/PROOF.bend
 @@ -0,0 +1,116 @@
@@ -11842,7 +11773,6 @@ index 0000000..5de74a6
 +  {==}
 diff --git a/tools/formal/models/history/enums/SOURCE.bend b/tools/formal/models/history/enums/SOURCE.bend
 new file mode 100644
-index 0000000..74d7bd0
 --- /dev/null
 +++ b/tools/formal/models/history/enums/SOURCE.bend
 @@ -0,0 +1,82 @@
@@ -11930,7 +11860,6 @@ index 0000000..74d7bd0
 +
 diff --git a/tools/formal/models/history/enums/semantics.bend b/tools/formal/models/history/enums/semantics.bend
 new file mode 100644
-index 0000000..1b1fc37
 --- /dev/null
 +++ b/tools/formal/models/history/enums/semantics.bend
 @@ -0,0 +1,39 @@
@@ -11975,7 +11904,6 @@ index 0000000..1b1fc37
 +    case Branch{guard, yes, no}: choose(eval(guard, x, y), eval(yes, x, y), eval(no, x, y))
 diff --git a/tools/formal/models/history/enums/source_ast.json b/tools/formal/models/history/enums/source_ast.json
 new file mode 100644
-index 0000000..48b5bb7
 --- /dev/null
 +++ b/tools/formal/models/history/enums/source_ast.json
 @@ -0,0 +1,1269 @@
@@ -13250,7 +13178,6 @@ index 0000000..48b5bb7
 +]
 diff --git a/tools/formal/models/implementation/api-enums/LAWS.bend b/tools/formal/models/implementation/api-enums/LAWS.bend
 new file mode 100644
-index 0000000..11708ed
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/LAWS.bend
 @@ -0,0 +1,1920 @@
@@ -15176,7 +15103,6 @@ index 0000000..11708ed
 +
 diff --git a/tools/formal/models/implementation/api-enums/POLICY.bend b/tools/formal/models/implementation/api-enums/POLICY.bend
 new file mode 100644
-index 0000000..311c057
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/POLICY.bend
 @@ -0,0 +1,2861 @@
@@ -18043,7 +17969,6 @@ index 0000000..311c057
 +
 diff --git a/tools/formal/models/implementation/api-enums/PROOF.bend b/tools/formal/models/implementation/api-enums/PROOF.bend
 new file mode 100644
-index 0000000..76c9204
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/PROOF.bend
 @@ -0,0 +1,1451 @@
@@ -19500,7 +19425,6 @@ index 0000000..76c9204
 +
 diff --git a/tools/formal/models/implementation/api-enums/SOURCE.bend b/tools/formal/models/implementation/api-enums/SOURCE.bend
 new file mode 100644
-index 0000000..46df266
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/SOURCE.bend
 @@ -0,0 +1,3336 @@
@@ -22842,7 +22766,6 @@ index 0000000..46df266
 +
 diff --git a/tools/formal/models/implementation/api-enums/helpers.bend b/tools/formal/models/implementation/api-enums/helpers.bend
 new file mode 100644
-index 0000000..63e7090
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/helpers.bend
 @@ -0,0 +1,15 @@
@@ -22863,7 +22786,6 @@ index 0000000..63e7090
 +    case Con{value, rest}: M.byteEq(x, value) || members(rest, x)
 diff --git a/tools/formal/models/implementation/api-enums/policy.json b/tools/formal/models/implementation/api-enums/policy.json
 new file mode 100644
-index 0000000..9177b89
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/policy.json
 @@ -0,0 +1,19328 @@
@@ -42197,7 +42119,6 @@ index 0000000..9177b89
 +]
 diff --git a/tools/formal/models/implementation/api-enums/source_ast.json b/tools/formal/models/implementation/api-enums/source_ast.json
 new file mode 100644
-index 0000000..526fa23
 --- /dev/null
 +++ b/tools/formal/models/implementation/api-enums/source_ast.json
 @@ -0,0 +1,35447 @@
@@ -77650,7 +77571,6 @@ index 0000000..526fa23
 +]
 diff --git a/tools/formal/models/implementation/enums/LAWS.bend b/tools/formal/models/implementation/enums/LAWS.bend
 new file mode 100644
-index 0000000..3ae8c58
 --- /dev/null
 +++ b/tools/formal/models/implementation/enums/LAWS.bend
 @@ -0,0 +1,150 @@
@@ -77806,7 +77726,6 @@ index 0000000..3ae8c58
 +  {S.coordinator_terminal([]) == False{} : Bool}
 diff --git a/tools/formal/models/implementation/enums/POLICY.bend b/tools/formal/models/implementation/enums/POLICY.bend
 new file mode 100644
-index 0000000..cee7a1f
 --- /dev/null
 +++ b/tools/formal/models/implementation/enums/POLICY.bend
 @@ -0,0 +1,98 @@
@@ -77910,7 +77829,6 @@ index 0000000..cee7a1f
 +  M.choose(M.byteEq(x, ready()) || M.byteEq(x, awaiting()), live_update(y), M.choose(M.byteEq(x, canceling()), cancel_update(y), False{}))
 diff --git a/tools/formal/models/implementation/enums/PROOF.bend b/tools/formal/models/implementation/enums/PROOF.bend
 new file mode 100644
-index 0000000..edb95fa
 --- /dev/null
 +++ b/tools/formal/models/implementation/enums/PROOF.bend
 @@ -0,0 +1,102 @@
@@ -78018,7 +77936,6 @@ index 0000000..edb95fa
 +  {==}
 diff --git a/tools/formal/models/implementation/enums/SOURCE.bend b/tools/formal/models/implementation/enums/SOURCE.bend
 new file mode 100644
-index 0000000..e7941b6
 --- /dev/null
 +++ b/tools/formal/models/implementation/enums/SOURCE.bend
 @@ -0,0 +1,47 @@
@@ -78071,7 +77988,6 @@ index 0000000..e7941b6
 +
 diff --git a/tools/formal/models/implementation/enums/semantics.bend b/tools/formal/models/implementation/enums/semantics.bend
 new file mode 100644
-index 0000000..1b1fc37
 --- /dev/null
 +++ b/tools/formal/models/implementation/enums/semantics.bend
 @@ -0,0 +1,39 @@
@@ -78116,7 +78032,6 @@ index 0000000..1b1fc37
 +    case Branch{guard, yes, no}: choose(eval(guard, x, y), eval(yes, x, y), eval(no, x, y))
 diff --git a/tools/formal/models/implementation/enums/source_ast.json b/tools/formal/models/implementation/enums/source_ast.json
 new file mode 100644
-index 0000000..7dc7154
 --- /dev/null
 +++ b/tools/formal/models/implementation/enums/source_ast.json
 @@ -0,0 +1,857 @@
@@ -78979,7 +78894,6 @@ index 0000000..7dc7154
 +]
 diff --git a/tools/formal/models/operations/OperationCheckpoint.tla b/tools/formal/models/operations/OperationCheckpoint.tla
 new file mode 100644
-index 0000000..98261d2
 --- /dev/null
 +++ b/tools/formal/models/operations/OperationCheckpoint.tla
 @@ -0,0 +1,186 @@
@@ -79171,7 +79085,6 @@ index 0000000..98261d2
 +==============================================================================
 diff --git a/tools/formal/models/operations/bend/LAWS.bend b/tools/formal/models/operations/bend/LAWS.bend
 new file mode 100644
-index 0000000..63287ed
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/LAWS.bend
 @@ -0,0 +1,156 @@
@@ -79333,7 +79246,6 @@ index 0000000..63287ed
 +  {P.terminalWrites(P.Remote{}, W.droppedRemoteTerminal()) == 1n : Nat}
 diff --git a/tools/formal/models/operations/bend/PROOF.bend b/tools/formal/models/operations/bend/PROOF.bend
 new file mode 100644
-index 0000000..bd30068
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/PROOF.bend
 @@ -0,0 +1,305 @@
@@ -79644,7 +79556,6 @@ index 0000000..bd30068
 +def Laws.product_dropped_remote_terminal_regenerated_once(): {==}
 diff --git a/tools/formal/models/operations/bend/certificate.bend b/tools/formal/models/operations/bend/certificate.bend
 new file mode 100644
-index 0000000..7b87505
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/certificate.bend
 @@ -0,0 +1,266 @@
@@ -79916,7 +79827,6 @@ index 0000000..7b87505
 +  &i: Index -> {decode(i) == s : P.Core}
 diff --git a/tools/formal/models/operations/bend/check.sh b/tools/formal/models/operations/bend/check.sh
 new file mode 100755
-index 0000000..3044f26
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/check.sh
 @@ -0,0 +1,48 @@
@@ -79970,7 +79880,6 @@ index 0000000..3044f26
 +done
 diff --git a/tools/formal/models/operations/bend/closure.bend b/tools/formal/models/operations/bend/closure.bend
 new file mode 100644
-index 0000000..058e086
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/closure.bend
 @@ -0,0 +1,2097 @@
@@ -82073,7 +81982,6 @@ index 0000000..058e086
 +        case C.S126{}: {==}
 diff --git a/tools/formal/models/operations/bend/generate_certificate.py b/tools/formal/models/operations/bend/generate_certificate.py
 new file mode 100644
-index 0000000..a8cfd32
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/generate_certificate.py
 @@ -0,0 +1,138 @@
@@ -82217,7 +82125,6 @@ index 0000000..a8cfd32
 +    main()
 diff --git a/tools/formal/models/operations/bend/model.bend b/tools/formal/models/operations/bend/model.bend
 new file mode 100644
-index 0000000..6e38ab5
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/model.bend
 @@ -0,0 +1,136 @@
@@ -82359,7 +82266,6 @@ index 0000000..6e38ab5
 +  drainTerminalQueue(queueCount(closeQueue(skipTerminal, cancelQueue(CloseState{True{}, False{}, 0n}))))
 diff --git a/tools/formal/models/operations/bend/product.bend b/tools/formal/models/operations/bend/product.bend
 new file mode 100644
-index 0000000..ee71e4c
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/product.bend
 @@ -0,0 +1,249 @@
@@ -82614,7 +82520,6 @@ index 0000000..ee71e4c
 +    case Core{_, _, _, _, _, _, _, _, q, _, _, _, _, _}: Nat.is_le(queueLength(q), 3n)
 diff --git a/tools/formal/models/operations/bend/witnesses.bend b/tools/formal/models/operations/bend/witnesses.bend
 new file mode 100644
-index 0000000..fbcced0
 --- /dev/null
 +++ b/tools/formal/models/operations/bend/witnesses.bend
 @@ -0,0 +1,45 @@
@@ -82665,7 +82570,6 @@ index 0000000..fbcced0
 +              P.fixed(), P.State{P.initial(), 0n}))
 diff --git a/tools/formal/models/operations/check.sh b/tools/formal/models/operations/check.sh
 new file mode 100755
-index 0000000..ae4efc9
 --- /dev/null
 +++ b/tools/formal/models/operations/check.sh
 @@ -0,0 +1,32 @@
@@ -82703,7 +82607,6 @@ index 0000000..ae4efc9
 +echo 'Both fixes hold in the model.'
 diff --git a/tools/formal/models/operations/fixed.cfg b/tools/formal/models/operations/fixed.cfg
 new file mode 100644
-index 0000000..192e5fd
 --- /dev/null
 +++ b/tools/formal/models/operations/fixed.cfg
 @@ -0,0 +1,7 @@
@@ -82716,7 +82619,6 @@ index 0000000..192e5fd
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/operations/legacy-close.cfg b/tools/formal/models/operations/legacy-close.cfg
 new file mode 100644
-index 0000000..0b01d38
 --- /dev/null
 +++ b/tools/formal/models/operations/legacy-close.cfg
 @@ -0,0 +1,7 @@
@@ -82729,7 +82631,6 @@ index 0000000..0b01d38
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/operations/legacy-spawn.cfg b/tools/formal/models/operations/legacy-spawn.cfg
 new file mode 100644
-index 0000000..fe36988
 --- /dev/null
 +++ b/tools/formal/models/operations/legacy-spawn.cfg
 @@ -0,0 +1,7 @@
@@ -82742,7 +82643,6 @@ index 0000000..fe36988
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/review/LAWS.bend b/tools/formal/models/review/LAWS.bend
 new file mode 100644
-index 0000000..4e80bed
 --- /dev/null
 +++ b/tools/formal/models/review/LAWS.bend
 @@ -0,0 +1,422 @@
@@ -83170,7 +83070,6 @@ index 0000000..4e80bed
 +  {C.finishStatus(C.canCompletePlanned(True{}, True{}, True{}, 7n, 7n, [0n, 1n], [1n, 0n], [0n, 1n], True{}), False{}) == F.StatusComplete{} : F.Status}
 diff --git a/tools/formal/models/review/PROOF.bend b/tools/formal/models/review/PROOF.bend
 new file mode 100644
-index 0000000..86fb48d
 --- /dev/null
 +++ b/tools/formal/models/review/PROOF.bend
 @@ -0,0 +1,406 @@
@@ -83582,7 +83481,6 @@ index 0000000..86fb48d
 +  {==}
 diff --git a/tools/formal/models/review/install-bend.sh b/tools/formal/models/review/install-bend.sh
 new file mode 100755
-index 0000000..886e1a2
 --- /dev/null
 +++ b/tools/formal/models/review/install-bend.sh
 @@ -0,0 +1,31 @@
@@ -83619,7 +83517,6 @@ index 0000000..886e1a2
 +echo "installed bend $version at $bend_bin"
 diff --git a/tools/formal/models/review/prove.sh b/tools/formal/models/review/prove.sh
 new file mode 100755
-index 0000000..b09f989
 --- /dev/null
 +++ b/tools/formal/models/review/prove.sh
 @@ -0,0 +1,27 @@
@@ -83652,7 +83549,6 @@ index 0000000..b09f989
 +echo "prove: ok (review models only; use make prove for all indexed laws)"
 diff --git a/tools/formal/models/review/spec/checkpoint.bend b/tools/formal/models/review/spec/checkpoint.bend
 new file mode 100644
-index 0000000..6b03a9e
 --- /dev/null
 +++ b/tools/formal/models/review/spec/checkpoint.bend
 @@ -0,0 +1,86 @@
@@ -83744,7 +83640,6 @@ index 0000000..6b03a9e
 +      finishFail(interrupted)
 diff --git a/tools/formal/models/review/spec/findings.bend b/tools/formal/models/review/spec/findings.bend
 new file mode 100644
-index 0000000..13cb325
 --- /dev/null
 +++ b/tools/formal/models/review/spec/findings.bend
 @@ -0,0 +1,129 @@
@@ -83879,7 +83774,6 @@ index 0000000..13cb325
 +      costEq6(am, i, o, r, cached, q, am, i, o, r, cached, q, N.addZero(am), N.addZero(i), N.addZero(o), N.addZero(r), N.addZero(cached), N.addZero(q))
 diff --git a/tools/formal/models/review/spec/focused.bend b/tools/formal/models/review/spec/focused.bend
 new file mode 100644
-index 0000000..3624db3
 --- /dev/null
 +++ b/tools/formal/models/review/spec/focused.bend
 @@ -0,0 +1,110 @@
@@ -83995,7 +83889,6 @@ index 0000000..3624db3
 +      Nat.add(h, ledger(t))
 diff --git a/tools/formal/models/review/spec/github.bend b/tools/formal/models/review/spec/github.bend
 new file mode 100644
-index 0000000..6296766
 --- /dev/null
 +++ b/tools/formal/models/review/spec/github.bend
 @@ -0,0 +1,90 @@
@@ -84091,7 +83984,6 @@ index 0000000..6296766
 +          False{}
 diff --git a/tools/formal/models/review/spec/group.bend b/tools/formal/models/review/spec/group.bend
 new file mode 100644
-index 0000000..4aa7205
 --- /dev/null
 +++ b/tools/formal/models/review/spec/group.bend
 @@ -0,0 +1,1298 @@
@@ -85395,7 +85287,6 @@ index 0000000..4aa7205
 +
 diff --git a/tools/formal/models/review/spec/nat.bend b/tools/formal/models/review/spec/nat.bend
 new file mode 100644
-index 0000000..005388c
 --- /dev/null
 +++ b/tools/formal/models/review/spec/nat.bend
 @@ -0,0 +1,123 @@
@@ -85524,7 +85415,6 @@ index 0000000..005388c
 +      {==}
 diff --git a/tools/formal/models/review/spec/plan.bend b/tools/formal/models/review/spec/plan.bend
 new file mode 100644
-index 0000000..6bd418c
 --- /dev/null
 +++ b/tools/formal/models/review/spec/plan.bend
 @@ -0,0 +1,160 @@
@@ -85690,7 +85580,6 @@ index 0000000..6bd418c
 +      (eqOf(cursor, s, andLeft(Nat.is_eq(cursor, s), Bool.and(Nat.is_lt(s, e), ownsFrom(rest, e, total)), ok)), (N.leSuccOfLt(s, e, ltOf(Nat.cmp(s, e), andLeft(Nat.is_lt(s, e), ownsFrom(rest, e, total), andRight(Nat.is_eq(cursor, s), Bool.and(Nat.is_lt(s, e), ownsFrom(rest, e, total)), ok)))), partitionOf(rest, e, total, andRight(Nat.is_lt(s, e), ownsFrom(rest, e, total), andRight(Nat.is_eq(cursor, s), Bool.and(Nat.is_lt(s, e), ownsFrom(rest, e, total)), ok)))))
 diff --git a/tools/formal/models/review/spec/range.bend b/tools/formal/models/review/spec/range.bend
 new file mode 100644
-index 0000000..ba270e4
 --- /dev/null
 +++ b/tools/formal/models/review/spec/range.bend
 @@ -0,0 +1,39 @@
@@ -85735,14 +85624,12 @@ index 0000000..ba270e4
 +      rev
 diff --git a/tools/formal/models/review/spec/unsafe-allow.txt b/tools/formal/models/review/spec/unsafe-allow.txt
 new file mode 100644
-index 0000000..f37f7af
 --- /dev/null
 +++ b/tools/formal/models/review/spec/unsafe-allow.txt
 @@ -0,0 +1 @@
 +# No exceptions: every review law must be checked without unsafe or foreign code.
 diff --git a/tools/formal/models/review/spec/witnesses.txt b/tools/formal/models/review/spec/witnesses.txt
 new file mode 100644
-index 0000000..a292f57
 --- /dev/null
 +++ b/tools/formal/models/review/spec/witnesses.txt
 @@ -0,0 +1,121 @@
@@ -85869,7 +85756,6 @@ index 0000000..a292f57
 +incomplete_planned_review_no_receipt
 diff --git a/tools/formal/models/taskgraph/Checkpoint.tla b/tools/formal/models/taskgraph/Checkpoint.tla
 new file mode 100644
-index 0000000..365f44a
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/Checkpoint.tla
 @@ -0,0 +1,63 @@
@@ -85938,7 +85824,6 @@ index 0000000..365f44a
 +=============================================================================
 diff --git a/tools/formal/models/taskgraph/ChildRouting.tla b/tools/formal/models/taskgraph/ChildRouting.tla
 new file mode 100644
-index 0000000..f41fbc7
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/ChildRouting.tla
 @@ -0,0 +1,33 @@
@@ -85977,7 +85862,6 @@ index 0000000..f41fbc7
 +=============================================================================
 diff --git a/tools/formal/models/taskgraph/bend/LAWS.bend b/tools/formal/models/taskgraph/bend/LAWS.bend
 new file mode 100644
-index 0000000..abf84cc
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/bend/LAWS.bend
 @@ -0,0 +1,55 @@
@@ -86038,7 +85922,6 @@ index 0000000..abf84cc
 +  {(M.legacy(M.Checkpoint{M.Node{M.Running{}, False{}, False{}}, M.Node{M.Running{}, False{}, False{}}, False{}, False{}, True{}}), M.identity(M.Checkpoint{M.Node{M.Running{}, False{}, False{}}, M.Node{M.Running{}, False{}, False{}}, False{}, False{}, True{}})) == (True{}, False{}) : Bool & Bool}
 diff --git a/tools/formal/models/taskgraph/bend/PROOF.bend b/tools/formal/models/taskgraph/bend/PROOF.bend
 new file mode 100644
-index 0000000..279b120
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/bend/PROOF.bend
 @@ -0,0 +1,58 @@
@@ -86102,7 +85985,6 @@ index 0000000..279b120
 +def Laws.legacy_identity_counterexample(): {==}
 diff --git a/tools/formal/models/taskgraph/bend/model.bend b/tools/formal/models/taskgraph/bend/model.bend
 new file mode 100644
-index 0000000..d7fc719
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/bend/model.bend
 @@ -0,0 +1,131 @@
@@ -86239,7 +86121,6 @@ index 0000000..d7fc719
 +  routingGuard(eq(a, b), a, b)
 diff --git a/tools/formal/models/taskgraph/check.sh b/tools/formal/models/taskgraph/check.sh
 new file mode 100755
-index 0000000..ad75558
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/check.sh
 @@ -0,0 +1,48 @@
@@ -86293,7 +86174,6 @@ index 0000000..ad75558
 +echo 'All expected legacy failures and fixed restore/routing invariants verified.'
 diff --git a/tools/formal/models/taskgraph/fixed.cfg b/tools/formal/models/taskgraph/fixed.cfg
 new file mode 100644
-index 0000000..e5bb6f6
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/fixed.cfg
 @@ -0,0 +1,4 @@
@@ -86303,7 +86183,6 @@ index 0000000..e5bb6f6
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/taskgraph/legacy-claims.cfg b/tools/formal/models/taskgraph/legacy-claims.cfg
 new file mode 100644
-index 0000000..8b60fe8
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/legacy-claims.cfg
 @@ -0,0 +1,4 @@
@@ -86313,7 +86192,6 @@ index 0000000..8b60fe8
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/taskgraph/legacy-concurrency.cfg b/tools/formal/models/taskgraph/legacy-concurrency.cfg
 new file mode 100644
-index 0000000..03d59e7
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/legacy-concurrency.cfg
 @@ -0,0 +1,4 @@
@@ -86323,7 +86201,6 @@ index 0000000..03d59e7
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/taskgraph/legacy-dependencies.cfg b/tools/formal/models/taskgraph/legacy-dependencies.cfg
 new file mode 100644
-index 0000000..fb2b0e5
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/legacy-dependencies.cfg
 @@ -0,0 +1,4 @@
@@ -86333,7 +86210,6 @@ index 0000000..fb2b0e5
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/taskgraph/legacy-identity.cfg b/tools/formal/models/taskgraph/legacy-identity.cfg
 new file mode 100644
-index 0000000..1730589
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/legacy-identity.cfg
 @@ -0,0 +1,4 @@
@@ -86343,7 +86219,6 @@ index 0000000..1730589
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/taskgraph/routing-fixed.cfg b/tools/formal/models/taskgraph/routing-fixed.cfg
 new file mode 100644
-index 0000000..970beca
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/routing-fixed.cfg
 @@ -0,0 +1,4 @@
@@ -86353,7 +86228,6 @@ index 0000000..970beca
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/taskgraph/routing-legacy.cfg b/tools/formal/models/taskgraph/routing-legacy.cfg
 new file mode 100644
-index 0000000..8ef2df4
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/routing-legacy.cfg
 @@ -0,0 +1,4 @@
@@ -86363,7 +86237,6 @@ index 0000000..8ef2df4
 +CHECK_DEADLOCK FALSE
 diff --git a/tools/formal/models/test_coverage.py b/tools/formal/models/test_coverage.py
 new file mode 100644
-index 0000000..d62a70d
 --- /dev/null
 +++ b/tools/formal/models/test_coverage.py
 @@ -0,0 +1,139 @@
@@ -86508,7 +86381,6 @@ index 0000000..d62a70d
 +    unittest.main()
 diff --git a/tools/formal/prove.py b/tools/formal/prove.py
 new file mode 100644
-index 0000000..6d59e4b
 --- /dev/null
 +++ b/tools/formal/prove.py
 @@ -0,0 +1,324 @@
@@ -86838,7 +86710,6 @@ index 0000000..6d59e4b
 +    sys.exit(main())
 diff --git a/tools/formal/test_completion.py b/tools/formal/test_completion.py
 new file mode 100644
-index 0000000..1806ae3
 --- /dev/null
 +++ b/tools/formal/test_completion.py
 @@ -0,0 +1,120 @@
@@ -86964,7 +86835,6 @@ index 0000000..1806ae3
 +    unittest.main()
 diff --git a/tools/formal/test_prove.py b/tools/formal/test_prove.py
 new file mode 100644
-index 0000000..212b7ca
 --- /dev/null
 +++ b/tools/formal/test_prove.py
 @@ -0,0 +1,362 @@
@@ -87332,7 +87202,6 @@ index 0000000..212b7ca
 +    unittest.main()
 diff --git a/tools/formal/test_scope.py b/tools/formal/test_scope.py
 new file mode 100644
-index 0000000..ed897ec
 --- /dev/null
 +++ b/tools/formal/test_scope.py
 @@ -0,0 +1,57 @@
@@ -87395,7 +87264,6 @@ index 0000000..ed897ec
 +    unittest.main()
 diff --git a/tools/formal/test_verify.py b/tools/formal/test_verify.py
 new file mode 100644
-index 0000000..f1b99c7
 --- /dev/null
 +++ b/tools/formal/test_verify.py
 @@ -0,0 +1,73 @@
@@ -87474,7 +87342,6 @@ index 0000000..f1b99c7
 +    unittest.main()
 diff --git a/tools/formal/verify.py b/tools/formal/verify.py
 new file mode 100644
-index 0000000..619c39a
 --- /dev/null
 +++ b/tools/formal/verify.py
 @@ -0,0 +1,79 @@

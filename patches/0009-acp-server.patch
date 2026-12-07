@@ -1,5 +1,5 @@
-From 7d7b32d843d9aaf8129f9b44f88ac354a9839e5e Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] acp: add ACP v1 JSON-RPC server subcommand
 
@@ -39,7 +39,6 @@ Adds the Agent Client Protocol (ACP) v1 stdio server under cmd/internal/acpcli a
 
 diff --git a/cmd/internal/acpcli/acp_test.go b/cmd/internal/acpcli/acp_test.go
 new file mode 100644
-index 0000000..3b436c5
 --- /dev/null
 +++ b/cmd/internal/acpcli/acp_test.go
 @@ -0,0 +1,1023 @@
@@ -1068,7 +1067,6 @@ index 0000000..3b436c5
 +}
 diff --git a/cmd/internal/acpcli/bridge.go b/cmd/internal/acpcli/bridge.go
 new file mode 100644
-index 0000000..283f121
 --- /dev/null
 +++ b/cmd/internal/acpcli/bridge.go
 @@ -0,0 +1,871 @@
@@ -1945,7 +1943,6 @@ index 0000000..283f121
 +}
 diff --git a/cmd/internal/acpcli/catalog.go b/cmd/internal/acpcli/catalog.go
 new file mode 100644
-index 0000000..36acd2a
 --- /dev/null
 +++ b/cmd/internal/acpcli/catalog.go
 @@ -0,0 +1,661 @@
@@ -2612,7 +2609,6 @@ index 0000000..36acd2a
 +}
 diff --git a/cmd/internal/acpcli/main.go b/cmd/internal/acpcli/main.go
 new file mode 100644
-index 0000000..8de0b02
 --- /dev/null
 +++ b/cmd/internal/acpcli/main.go
 @@ -0,0 +1,115 @@
@@ -2733,7 +2729,6 @@ index 0000000..8de0b02
 +}
 diff --git a/cmd/internal/acpcli/mcp.go b/cmd/internal/acpcli/mcp.go
 new file mode 100644
-index 0000000..a928d09
 --- /dev/null
 +++ b/cmd/internal/acpcli/mcp.go
 @@ -0,0 +1,942 @@
@@ -3681,7 +3676,6 @@ index 0000000..a928d09
 +}
 diff --git a/cmd/internal/acpcli/mcp_test.go b/cmd/internal/acpcli/mcp_test.go
 new file mode 100644
-index 0000000..90c862b
 --- /dev/null
 +++ b/cmd/internal/acpcli/mcp_test.go
 @@ -0,0 +1,638 @@
@@ -4325,7 +4319,6 @@ index 0000000..90c862b
 +}
 diff --git a/cmd/internal/acpcli/protocol.go b/cmd/internal/acpcli/protocol.go
 new file mode 100644
-index 0000000..00e9802
 --- /dev/null
 +++ b/cmd/internal/acpcli/protocol.go
 @@ -0,0 +1,489 @@
@@ -4820,7 +4813,6 @@ index 0000000..00e9802
 +}
 diff --git a/cmd/internal/acpcli/rpc.go b/cmd/internal/acpcli/rpc.go
 new file mode 100644
-index 0000000..392e8d2
 --- /dev/null
 +++ b/cmd/internal/acpcli/rpc.go
 @@ -0,0 +1,373 @@
@@ -5199,7 +5191,6 @@ index 0000000..392e8d2
 +}
 diff --git a/cmd/internal/acpcli/server.go b/cmd/internal/acpcli/server.go
 new file mode 100644
-index 0000000..1279132
 --- /dev/null
 +++ b/cmd/internal/acpcli/server.go
 @@ -0,0 +1,1594 @@
@@ -6798,7 +6789,6 @@ index 0000000..1279132
 +	return out, nil
 +}
 diff --git a/harness/llm/messagesapi/block_content_builder.go b/harness/llm/messagesapi/block_content_builder.go
-index 3f0e9c3..3d005f5 100644
 --- a/harness/llm/messagesapi/block_content_builder.go
 +++ b/harness/llm/messagesapi/block_content_builder.go
 @@ -7,6 +7,7 @@ import (
@@ -6836,7 +6826,6 @@ index 3f0e9c3..3d005f5 100644
  		block.signature.WriteString(delta.Signature)
  	case delta.Type == "input_json_delta" && block.kind == "tool_use":
 diff --git a/harness/llm/messagesapi/exchange.go b/harness/llm/messagesapi/exchange.go
-index b0cd5ef..e58bd49 100644
 --- a/harness/llm/messagesapi/exchange.go
 +++ b/harness/llm/messagesapi/exchange.go
 @@ -95,7 +95,7 @@ func (adapter *adapter) exchangeAttempt(ctx context.Context, request primitives.
@@ -6849,7 +6838,6 @@ index b0cd5ef..e58bd49 100644
  				if state.terminal || state.apiError != nil || parseErr != nil {
  					// Drain the primitive's terminal event before returning or retrying.
 diff --git a/harness/llm/messagesapi/stream.go b/harness/llm/messagesapi/stream.go
-index cc5e4d0..9de8479 100644
 --- a/harness/llm/messagesapi/stream.go
 +++ b/harness/llm/messagesapi/stream.go
 @@ -2,11 +2,14 @@ package messagesapi
@@ -6891,7 +6879,6 @@ index cc5e4d0..9de8479 100644
  		case "content_block_stop":
 diff --git a/harness/llm/messagesapi/stream_delta_test.go b/harness/llm/messagesapi/stream_delta_test.go
 new file mode 100644
-index 0000000..80470ac
 --- /dev/null
 +++ b/harness/llm/messagesapi/stream_delta_test.go
 @@ -0,0 +1,67 @@
@@ -6963,7 +6950,6 @@ index 0000000..80470ac
 +	}
 +}
 diff --git a/harness/llm/responsesapi/stream.go b/harness/llm/responsesapi/stream.go
-index 93f4951..45b9e85 100644
 --- a/harness/llm/responsesapi/stream.go
 +++ b/harness/llm/responsesapi/stream.go
 @@ -14,6 +14,7 @@ import (
@@ -7015,7 +7001,6 @@ index 93f4951..45b9e85 100644
  		state.response = event.Response
 diff --git a/harness/llm/responsesapi/stream_delta_test.go b/harness/llm/responsesapi/stream_delta_test.go
 new file mode 100644
-index 0000000..50236de
 --- /dev/null
 +++ b/harness/llm/responsesapi/stream_delta_test.go
 @@ -0,0 +1,48 @@
@@ -7069,7 +7054,6 @@ index 0000000..50236de
 +}
 diff --git a/harness/llm/stream.go b/harness/llm/stream.go
 new file mode 100644
-index 0000000..20ebb53
 --- /dev/null
 +++ b/harness/llm/stream.go
 @@ -0,0 +1,43 @@
@@ -7118,7 +7102,6 @@ index 0000000..20ebb53
 +}
 diff --git a/harness/llm/stream_test.go b/harness/llm/stream_test.go
 new file mode 100644
-index 0000000..27130f4
 --- /dev/null
 +++ b/harness/llm/stream_test.go
 @@ -0,0 +1,28 @@
