@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ApplyConflictError is returned when auto-applying completed worktree commits
@@ -48,7 +49,9 @@ func (m *WorktreeManager) LockFallback()   { m.fallbackMu.Lock() }
 func (m *WorktreeManager) UnlockFallback() { m.fallbackMu.Unlock() }
 
 func isGitRepository(dir string) bool {
-	cmd := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree")
 	out, err := cmd.Output()
 	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
@@ -56,7 +59,7 @@ func isGitRepository(dir string) bool {
 // CaptureBase snapshots the current workspace state (HEAD plus any uncommitted
 // tracked or untracked changes) into a commit SHA without modifying the user's
 // real index, HEAD, or working tree. Returns "" when not in a git repo.
-func (m *WorktreeManager) CaptureBase(ctx context.Context) (string, error) {
+func (m *WorktreeManager) CaptureBase(ctx context.Context) (commit string, err error) {
 	if !m.isGit {
 		return "", nil
 	}
@@ -79,7 +82,11 @@ func (m *WorktreeManager) CaptureBase(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.RemoveAll(tmpIndexDir) }()
+	defer func() {
+		if rmErr := os.RemoveAll(tmpIndexDir); rmErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove temporary git index: %w", rmErr))
+		}
+	}()
 	tmpIndex := filepath.Join(tmpIndexDir, "index")
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
 
@@ -99,11 +106,11 @@ func (m *WorktreeManager) CaptureBase(ctx context.Context) (string, error) {
 		"GIT_COMMITTER_NAME=unreal-agent-dag",
 		"GIT_COMMITTER_EMAIL=dag@unreal-agent.local",
 	)
-	commit, err := runGit(ctx, m.workspace, commitEnv, "commit-tree", strings.TrimSpace(tree), "-p", head, "-m", "dag base WIP snapshot")
+	sha, err := runGit(ctx, m.workspace, commitEnv, "commit-tree", strings.TrimSpace(tree), "-p", head, "-m", "dag base WIP snapshot")
 	if err != nil {
 		return "", fmt.Errorf("commit-tree WIP snapshot: %w", err)
 	}
-	return strings.TrimSpace(commit), nil
+	return strings.TrimSpace(sha), nil
 }
 
 // CreateWorktree creates an isolated detached worktree for a node.
@@ -125,8 +132,11 @@ func (m *WorktreeManager) CreateWorktree(ctx context.Context, dagID, nodeID, bas
 	if err := os.MkdirAll(filepath.Dir(wtPath), 0o700); err != nil {
 		return "", false, err
 	}
-	// Clean up any stale directory from a previous attempt of the same node.
-	_ = m.RemoveWorktree(ctx, wtPath)
+	// A leftover worktree from an earlier attempt of this node must be gone
+	// before git worktree add, or the new checkout is not the one we return.
+	if err := m.RemoveWorktree(ctx, wtPath); err != nil {
+		return "", false, fmt.Errorf("remove stale worktree: %w", err)
+	}
 
 	if _, err := runGit(ctx, m.workspace, nil, "worktree", "add", "--detach", wtPath, startCommit); err != nil {
 		return "", false, fmt.Errorf("git worktree add: %w", err)
@@ -187,30 +197,44 @@ func (m *WorktreeManager) CommitWorktree(ctx context.Context, wtPath, baseCommit
 	if head == baseCommit {
 		return "", "", "", nil
 	}
-	stat, _ := runGit(ctx, wtPath, nil, "diff", "--stat", baseCommit+".."+head)
-	rawDiff, _ := runGit(ctx, wtPath, nil, "diff", baseCommit+".."+head)
+	stat, err := runGit(ctx, wtPath, nil, "diff", "--stat", baseCommit+".."+head)
+	if err != nil {
+		return "", "", "", fmt.Errorf("worktree diff stat: %w", err)
+	}
+	rawDiff, err := runGit(ctx, wtPath, nil, "diff", baseCommit+".."+head)
+	if err != nil {
+		return "", "", "", fmt.Errorf("worktree diff: %w", err)
+	}
 	return head, strings.TrimSpace(stat), BoundText(rawDiff, MaxDiffBytes), nil
 }
 
 // AutoApply applies one or more terminal worktree commits back onto the main
 // workspace relative to baseCommit. It verifies applicability before mutating
 // the main workspace so a conflict never leaves partial edits behind.
-func (m *WorktreeManager) AutoApply(ctx context.Context, baseCommit string, terminalCommits []string) error {
+// cleanupErr is set only when a temporary merge worktree could not be removed
+// after the workspace change was already decided.
+func (m *WorktreeManager) AutoApply(ctx context.Context, baseCommit string, terminalCommits []string) (applyErr, cleanupErr error) {
 	if !m.isGit || baseCommit == "" || len(terminalCommits) == 0 {
-		return nil
+		return nil, nil
 	}
 	targetCommit := terminalCommits[0]
 	if len(terminalCommits) > 1 {
 		// Merge multiple disjoint terminal commits in a temporary worktree first.
 		mergeDir := filepath.Join(m.worktreeRoot, "auto-apply-merge")
-		_ = m.RemoveWorktree(ctx, mergeDir)
+		if err := m.RemoveWorktree(ctx, mergeDir); err != nil {
+			return fmt.Errorf("remove stale merge worktree: %w", err), nil
+		}
 		if err := os.MkdirAll(filepath.Dir(mergeDir), 0o700); err != nil {
-			return err
+			return err, nil
 		}
 		if _, err := runGit(ctx, m.workspace, nil, "worktree", "add", "--detach", mergeDir, targetCommit); err != nil {
-			return fmt.Errorf("create merge worktree: %w", err)
+			return fmt.Errorf("create merge worktree: %w", err), nil
 		}
-		defer func() { _ = m.RemoveWorktree(context.Background(), mergeDir) }()
+		defer func() {
+			if rmErr := m.RemoveWorktree(context.Background(), mergeDir); rmErr != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove merge worktree: %w", rmErr))
+			}
+		}()
 		commitEnv := append(os.Environ(),
 			"GIT_AUTHOR_NAME=unreal-agent-dag",
 			"GIT_AUTHOR_EMAIL=dag@unreal-agent.local",
@@ -219,39 +243,44 @@ func (m *WorktreeManager) AutoApply(ctx context.Context, baseCommit string, term
 		)
 		for _, other := range terminalCommits[1:] {
 			if _, err := runGit(ctx, mergeDir, commitEnv, "merge", "--no-edit", other); err != nil {
-				return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("parallel branches conflict: %v", err)}
+				return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("parallel branches conflict: %v", err)}, nil
 			}
 		}
 		mergedHead, err := runGit(ctx, mergeDir, nil, "rev-parse", "HEAD")
 		if err != nil {
-			return err
+			return err, nil
 		}
 		targetCommit = strings.TrimSpace(mergedHead)
 	}
 
 	patch, err := runGit(ctx, m.workspace, nil, "diff", "--binary", baseCommit+".."+targetCommit)
 	if err != nil {
-		return fmt.Errorf("generate apply patch: %w", err)
+		return fmt.Errorf("generate apply patch: %w", err), nil
 	}
 	if strings.TrimSpace(patch) == "" {
-		return nil
+		return nil, nil
 	}
 	if err := runGitStdin(ctx, m.workspace, patch, "apply", "--check"); err != nil {
-		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("patch does not apply cleanly to workspace: %v", err)}
+		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("patch does not apply cleanly to workspace: %v", err)}, nil
 	}
 	if err := runGitStdin(ctx, m.workspace, patch, "apply"); err != nil {
-		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("git apply failed: %v", err)}
+		return &ApplyConflictError{Commits: terminalCommits, Detail: fmt.Sprintf("git apply failed: %v", err)}, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func (m *WorktreeManager) RemoveWorktree(ctx context.Context, wtPath string) error {
 	if !m.isGit || wtPath == "" || wtPath == m.workspace {
 		return nil
 	}
-	_, _ = runGit(ctx, m.workspace, nil, "worktree", "remove", "--force", wtPath)
-	_ = os.RemoveAll(wtPath)
-	_, _ = runGit(ctx, m.workspace, nil, "worktree", "prune")
+	_, gitErr := runGit(ctx, m.workspace, nil, "worktree", "remove", "--force", wtPath)
+	rmErr := os.RemoveAll(wtPath)
+	if _, statErr := os.Stat(wtPath); statErr == nil {
+		return errors.Join(fmt.Errorf("worktree %s still exists", wtPath), gitErr, rmErr)
+	}
+	if _, pruneErr := runGit(ctx, m.workspace, nil, "worktree", "prune"); pruneErr != nil {
+		return fmt.Errorf("prune worktrees: %w", pruneErr)
+	}
 	return nil
 }
 

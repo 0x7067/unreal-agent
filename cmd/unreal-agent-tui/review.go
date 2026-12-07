@@ -61,7 +61,11 @@ func (m *model) startReview(rest string) tea.Cmd {
 		m.append("Review", err.Error())
 		return nil
 	}
-	user := strings.Fields(rest)
+	user, err := splitCommandArgs(rest)
+	if err != nil {
+		m.append("Review", err.Error())
+		return nil
+	}
 	if slices.ContainsFunc(user, func(arg string) bool {
 		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 		return strings.HasPrefix(arg, "-") && name == "out"

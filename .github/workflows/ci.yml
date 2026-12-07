@@ -144,10 +144,24 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Lint the review packages
+      - name: Lint review and DAG packages
         run: |
           make install-review-lint
           make review-lint
+
+  generated-fresh:
+    name: Generated files match
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Regenerate patches and coverage
+        run: script/check-generated.sh
 
   upstream-intact:
     name: Upstream intact

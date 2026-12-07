@@ -1,32 +1,77 @@
-From 7388564290e57710357b48d73a5337421780d5c3 Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] maintenance: add upstream patch series tooling
 
 Pins the upstream base and adds the scripts that refresh, verify and rebase the fork delta. Applying the series reproduces the fork tree; CI enforces that invariant.
-
 ---
- script/refresh-patches.sh | 170 ++++++++++++++++++++++++++++++++++++++
- script/sync-upstream.sh   | 115 ++++++++++++++++++++++++++
+ script/check-generated.sh |  34 +++++
+ script/refresh-patches.sh | 252 ++++++++++++++++++++++++++++++++++++++
+ script/sync-upstream.sh   | 115 +++++++++++++++++
  script/upstream-pin       |   1 +
- script/verify-upstream.sh |  88 ++++++++++++++++++++
- 4 files changed, 374 insertions(+)
+ script/verify-upstream.sh |  88 +++++++++++++
+ 5 files changed, 490 insertions(+)
+ create mode 100755 script/check-generated.sh
  create mode 100755 script/refresh-patches.sh
  create mode 100755 script/sync-upstream.sh
  create mode 100644 script/upstream-pin
  create mode 100755 script/verify-upstream.sh
 
+diff --git a/script/check-generated.sh b/script/check-generated.sh
+new file mode 100755
+--- /dev/null
++++ b/script/check-generated.sh
+@@ -0,0 +1,34 @@
++#!/usr/bin/env bash
++# Fail when a committed generated file is not what this tree would regenerate.
++#
++# patches/*.patch is a pure function of script/upstream-pin and HEAD.
++# tools/formal/models/coverage.json is a pure function of the Go sources and
++# the classifications already recorded in the ledger. Neither file may carry
++# a commit hash, a date, or an author. git diff ignores untracked files, so
++# a missing patch that regeneration creates would otherwise pass.
++set -euo pipefail
++
++root=$(git rev-parse --show-toplevel)
++cd "$root"
++
++die() { printf 'check-generated: %s\n' "$*" >&2; exit 1; }
++
++if ! git diff --quiet || ! git diff --cached --quiet; then
++	die "working tree has staged or unstaged changes; commit them first"
++fi
++
++python3 tools/formal/models/check_coverage.py --refresh
++coverage_drift=$(git status --porcelain -- tools/formal/models/coverage.json)
++if [ -n "$coverage_drift" ]; then
++	printf '%s\n' "$coverage_drift" >&2
++	die "coverage.json drifted. Run: python3 tools/formal/models/check_coverage.py --refresh"
++fi
++
++FORK_REF=HEAD script/refresh-patches.sh
++patches_drift=$(git status --porcelain -- patches)
++if [ -n "$patches_drift" ]; then
++	printf '%s\n' "$patches_drift" >&2
++	die "patches drifted. Run: FORK_REF=HEAD script/refresh-patches.sh"
++fi
++
++printf 'check-generated: patches and coverage.json match HEAD\n'
 diff --git a/script/refresh-patches.sh b/script/refresh-patches.sh
 new file mode 100755
-index 0000000..0715f70
 --- /dev/null
 +++ b/script/refresh-patches.sh
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,252 @@
 +#!/usr/bin/env bash
 +# Regenerate patches/ from the fork tree.
 +#
 +# Invariant enforced by script/verify-upstream.sh:
 +#   apply(script/upstream-pin, patches/*.patch) == FORK_REF (ignoring patches/)
++#
++# The series is a pure function of that pair. Regenerating an unchanged
++# FORK_REF rewrites each patches/*.patch byte-for-byte: pinned author and
++# date, no hooks, and format-patch options that ignore local git config.
++# Text diffs omit index lines. Binary diffs keep full blob ids, because
++# git apply rejects a binary delta that has none.
 +#
 +# The series is ordered and split into buckets so that a rebase conflict is
 +# isolated to the bucket that owns the file. Add changed paths to a bucket here
@@ -37,16 +82,53 @@ index 0000000..0715f70
 +root=$(git rev-parse --show-toplevel)
 +cd "$root"
 +
-+FORK_REF=${FORK_REF:-main}
++# Resolved to a commit now. Inside the pin worktree, HEAD is the pin, not the fork.
++requested_ref=${FORK_REF:-HEAD}
++FORK_REF=$(git rev-parse --verify "${requested_ref}^{commit}") || {
++	printf 'refresh-patches: fork ref %s does not exist\n' "$requested_ref" >&2
++	exit 1
++}
 +
 +die() { printf 'refresh-patches: %s\n' "$*" >&2; exit 1; }
++
++# Text diffs do not need index lines, and abbreviated blob ids grow with the
++# object store. A binary delta is not a patch git apply will accept without
++# the index line, so those lines stay. --full-index makes them 40 hex digits.
++strip_text_index_lines() {
++	awk '
++		function is_index(line) {
++			return line ~ /^index [0-9a-f][0-9a-f]*\.\.[0-9a-f][0-9a-f]*/
++		}
++		NR == 1 { prev = $0; next }
++		{
++			if (is_index(prev) && $0 !~ /^GIT binary patch$/)
++				prev = $0
++			else {
++				print prev
++				prev = $0
++			}
++		}
++		END { if (NR) print prev }
++	'
++}
++
++# Command-line -c wins over repo config. Ambient GIT_CONFIG_* injections do not.
++without_injected_config() {
++	local n=${GIT_CONFIG_COUNT:-0} i=0 args=()
++	if [ "$n" -gt 0 ]; then
++		args+=(-u GIT_CONFIG_COUNT)
++		while [ "$i" -lt "$n" ]; do
++			args+=(-u "GIT_CONFIG_KEY_$i" -u "GIT_CONFIG_VALUE_$i")
++			i=$((i + 1))
++		done
++	fi
++	env "${args[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$@"
++}
 +
 +pin=$(tr -d '[:space:]' < script/upstream-pin)
 +[ -n "$pin" ] || die "script/upstream-pin is empty"
 +git cat-file -e "${pin}^{commit}" 2>/dev/null ||
 +	die "pinned commit $pin is not in this repository; run: git fetch upstream --tags"
-+git rev-parse --verify "${FORK_REF}^{commit}" >/dev/null 2>&1 ||
-+	die "fork ref $FORK_REF does not exist"
 +
 +if ! git diff --quiet || ! git diff --cached --quiet; then
 +	die "working tree has staged or unstaged changes; commit them first"
@@ -75,7 +157,7 @@ index 0000000..0715f70
 +	".claude/skills/verify-unreal-agent-tui"
 +	"script"
 +	"LICENSE cmd/internal/agentrunner/providers_test.go cmd/internal/providers/providers.go cmd/internal/providers/providers_test.go cmd/internal/providers/opencodego_test.go harness/settings/default_settings.json harness/settings/settings_test.go harness/llm/clients/homellama harness/llm/clients/openai harness/llm/clients/opencodego harness/llm/clients/openrouter harness/llm/responsesapi/adapter.go"
-+	"cmd/internal/acpcli harness/llm/stream.go harness/llm/stream_test.go harness/llm/responsesapi/stream.go harness/llm/responsesapi/stream_test.go harness/llm/responsesapi/stream_items_test.go harness/llm/responsesapi/stream_delta_test.go harness/llm/messagesapi/stream.go harness/llm/messagesapi/stream_test.go harness/llm/messagesapi/fallback_test.go harness/llm/messagesapi/exchange.go harness/llm/messagesapi/block_content_builder.go harness/llm/messagesapi/stream_delta_test.go"
++	"cmd/internal/acpcli harness/llm/stream.go harness/llm/stream_test.go harness/llm/responsesapi/stream.go harness/llm/responsesapi/stream_delta_test.go harness/llm/messagesapi/stream.go harness/llm/messagesapi/exchange.go harness/llm/messagesapi/block_content_builder.go harness/llm/messagesapi/stream_delta_test.go"
 +	"bb-plugin"
 +)
 +
@@ -160,7 +242,7 @@ index 0000000..0715f70
 +
 +# Fixed to the pinned base so repeated refreshes are byte-stable.
 +date=$(git show -s --format=%cI "$pin")
-+mkdir -p "$root/patches"
++mkdir -p "$root/patches" "$tmp/hooks"
 +rm -f "$root/patches"/*.patch
 +
 +(
@@ -185,16 +267,54 @@ index 0000000..0715f70
 +			continue
 +		fi
 +		message_for "$name" >"$tmp/message"
-+		GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date \
-+			git commit -q --no-verify -F "$tmp/message"
-+		git format-patch -1 HEAD --stdout --no-signature >"$root/patches/$name.patch"
++		# --no-verify does not skip prepare-commit-msg, which would append a
++		# machine-specific trailer and change every patch. The empty hooks
++		# path is the whole disable. Identity and the diff algorithm are pinned
++		# so a local user.name or diff.algorithm cannot move hunk line numbers.
++		LC_ALL=C \
++			GIT_AUTHOR_NAME=unreal-agent \
++			GIT_AUTHOR_EMAIL=fork@unreal-agent.invalid \
++			GIT_COMMITTER_NAME=unreal-agent \
++			GIT_COMMITTER_EMAIL=fork@unreal-agent.invalid \
++			GIT_AUTHOR_DATE="$date" \
++			GIT_COMMITTER_DATE="$date" \
++			git -c core.hooksPath="$tmp/hooks" -c commit.gpgsign=false \
++			commit -q --no-verify --no-gpg-sign -F "$tmp/message"
++		# -c overrides repo and global config. Clearing GIT_CONFIG_* drops
++		# ambient injections (this environment sets core.quotePath that way).
++		# --no-signoff is required: format.signOff appends the current
++		# committer and --no-signature does not disable it.
++		without_injected_config LC_ALL=C git \
++			-c diff.algorithm=myers \
++			-c diff.context=3 \
++			-c diff.renames=false \
++			-c diff.mnemonicPrefix=false \
++			-c diff.noprefix=false \
++			-c diff.suppressBlankEmpty=false \
++			-c diff.indentHeuristic=true \
++			-c diff.srcPrefix=a/ \
++			-c diff.dstPrefix=b/ \
++			-c diff.external= \
++			-c core.quotePath=false \
++			-c format.signOff=false \
++			-c format.subjectPrefix=PATCH \
++			-c format.numbered=false \
++			-c format.from=false \
++			-c format.notes= \
++			-c format.encodeEmailHeaders=false \
++			-c format.useAutoBase=false \
++			-c format.signature= \
++			format-patch -1 HEAD --stdout --full-index \
++			--no-signature --zero-commit --no-base \
++			--no-signoff --no-numbered --subject-prefix=PATCH \
++			--no-force-in-body-from \
++			| strip_text_index_lines >"$root/patches/$name.patch"
 +	done
 +)
 +
-+printf 'refresh-patches: wrote %s patch file(s) from %s\n' "$(ls -1 "$root/patches"/*.patch 2>/dev/null | wc -l | tr -d ' ')" "$FORK_REF"
++printf 'refresh-patches: wrote %s patch file(s) from %s (%s)\n' "$(ls -1 "$root/patches"/*.patch 2>/dev/null | wc -l | tr -d ' ')" "$requested_ref" "$FORK_REF"
 diff --git a/script/sync-upstream.sh b/script/sync-upstream.sh
 new file mode 100755
-index 0000000..dd380e6
 --- /dev/null
 +++ b/script/sync-upstream.sh
 @@ -0,0 +1,115 @@
@@ -315,14 +435,12 @@ index 0000000..dd380e6
 +finish "$new"
 diff --git a/script/upstream-pin b/script/upstream-pin
 new file mode 100644
-index 0000000..4dfd52f
 --- /dev/null
 +++ b/script/upstream-pin
 @@ -0,0 +1 @@
 +a5f3fd13032737142916523ae4344c392292f9d5
 diff --git a/script/verify-upstream.sh b/script/verify-upstream.sh
 new file mode 100755
-index 0000000..c0f43b4
 --- /dev/null
 +++ b/script/verify-upstream.sh
 @@ -0,0 +1,88 @@

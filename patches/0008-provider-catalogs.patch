@@ -1,17 +1,16 @@
-From 50afe969084805ae110d2df96da6a127285b2c2e Mon Sep 17 00:00:00 2001
-From: 0x7067 <21346846+0x7067@users.noreply.github.com>
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: unreal-agent <fork@unreal-agent.invalid>
 Date: Tue, 6 Oct 2026 18:28:00 +0100
 Subject: [PATCH] providers: refresh model catalogs and prompt caching
 
 Adds OpenCode Go and local Qwen, and ports the applicable Mainplane model catalog and cache settings.
-
 ---
  LICENSE                                       |   1 +
  cmd/internal/agentrunner/providers_test.go    |  13 +-
  cmd/internal/providers/opencodego_test.go     |  95 +++++
  cmd/internal/providers/providers.go           |  25 +-
  cmd/internal/providers/providers_test.go      |   2 +-
- harness/llm/clients/homellama/client.go       | 239 ++++++++++++
+ harness/llm/clients/homellama/client.go       | 243 ++++++++++++
  harness/llm/clients/homellama/client_test.go  | 101 +++++
  harness/llm/clients/homellama/request.go      | 109 ++++++
  .../clients/homellama/stream_delta_test.go    |  55 +++
@@ -23,7 +22,7 @@ Adds OpenCode Go and local Qwen, and ports the applicable Mainplane model catalo
  harness/llm/responsesapi/adapter.go           |  17 +-
  harness/settings/default_settings.json        | 352 +++++++++++++++++-
  harness/settings/settings_test.go             | 115 ++++--
- 17 files changed, 1216 insertions(+), 70 deletions(-)
+ 17 files changed, 1220 insertions(+), 70 deletions(-)
  create mode 100644 cmd/internal/providers/opencodego_test.go
  create mode 100644 harness/llm/clients/homellama/client.go
  create mode 100644 harness/llm/clients/homellama/client_test.go
@@ -32,7 +31,6 @@ Adds OpenCode Go and local Qwen, and ports the applicable Mainplane model catalo
  create mode 100644 harness/llm/clients/opencodego/client.go
 
 diff --git a/LICENSE b/LICENSE
-index 3ec2b52..1596c35 100644
 --- a/LICENSE
 +++ b/LICENSE
 @@ -1,6 +1,7 @@
@@ -44,7 +42,6 @@ index 3ec2b52..1596c35 100644
  Permission is hereby granted, free of charge, to any person obtaining a copy
  of this software and associated documentation files (the "Software"), to deal
 diff --git a/cmd/internal/agentrunner/providers_test.go b/cmd/internal/agentrunner/providers_test.go
-index 61a1bd8..2c84d06 100644
 --- a/cmd/internal/agentrunner/providers_test.go
 +++ b/cmd/internal/agentrunner/providers_test.go
 @@ -106,7 +106,14 @@ func TestRunnerProviderRetries(t *testing.T) {
@@ -76,7 +73,6 @@ index 61a1bd8..2c84d06 100644
  		}
 diff --git a/cmd/internal/providers/opencodego_test.go b/cmd/internal/providers/opencodego_test.go
 new file mode 100644
-index 0000000..8061279
 --- /dev/null
 +++ b/cmd/internal/providers/opencodego_test.go
 @@ -0,0 +1,95 @@
@@ -176,7 +172,6 @@ index 0000000..8061279
 +	}
 +}
 diff --git a/cmd/internal/providers/providers.go b/cmd/internal/providers/providers.go
-index e6fbb8d..e5c8e49 100644
 --- a/cmd/internal/providers/providers.go
 +++ b/cmd/internal/providers/providers.go
 @@ -8,9 +8,11 @@ import (
@@ -236,7 +231,6 @@ index e6fbb8d..e5c8e49 100644
  				if value := getenv("ANTHROPIC_FALLBACK"); value != "" {
  					enabled, err := strconv.ParseBool(value)
 diff --git a/cmd/internal/providers/providers_test.go b/cmd/internal/providers/providers_test.go
-index 7feef64..bff5021 100644
 --- a/cmd/internal/providers/providers_test.go
 +++ b/cmd/internal/providers/providers_test.go
 @@ -24,7 +24,7 @@ func TestAnthropicCacheTTLConfiguration(t *testing.T) {
@@ -250,10 +244,9 @@ index 7feef64..bff5021 100644
  	} {
 diff --git a/harness/llm/clients/homellama/client.go b/harness/llm/clients/homellama/client.go
 new file mode 100644
-index 0000000..a515d42
 --- /dev/null
 +++ b/harness/llm/clients/homellama/client.go
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,243 @@
 +// Package homellama connects the harness to the local llama-swap gateway.
 +package homellama
 +
@@ -365,6 +358,10 @@ index 0000000..a515d42
 +	calls             map[int]llm.ToolCall
 +	usage             llm.Usage
 +	done              bool
++}
++
++func (stream *chatStream) observe(data []byte) error {
++	return stream.observeWithContext(context.Background(), data)
 +}
 +
 +func (stream *chatStream) observeWithContext(ctx context.Context, data []byte) error {
@@ -495,7 +492,6 @@ index 0000000..a515d42
 +}
 diff --git a/harness/llm/clients/homellama/client_test.go b/harness/llm/clients/homellama/client_test.go
 new file mode 100644
-index 0000000..6585765
 --- /dev/null
 +++ b/harness/llm/clients/homellama/client_test.go
 @@ -0,0 +1,101 @@
@@ -602,7 +598,6 @@ index 0000000..6585765
 +}
 diff --git a/harness/llm/clients/homellama/request.go b/harness/llm/clients/homellama/request.go
 new file mode 100644
-index 0000000..4bd75dd
 --- /dev/null
 +++ b/harness/llm/clients/homellama/request.go
 @@ -0,0 +1,109 @@
@@ -717,7 +712,6 @@ index 0000000..4bd75dd
 +}
 diff --git a/harness/llm/clients/homellama/stream_delta_test.go b/harness/llm/clients/homellama/stream_delta_test.go
 new file mode 100644
-index 0000000..071106a
 --- /dev/null
 +++ b/harness/llm/clients/homellama/stream_delta_test.go
 @@ -0,0 +1,55 @@
@@ -777,7 +771,6 @@ index 0000000..071106a
 +	}
 +}
 diff --git a/harness/llm/clients/openai/client.go b/harness/llm/clients/openai/client.go
-index 100f570..c67fec3 100644
 --- a/harness/llm/clients/openai/client.go
 +++ b/harness/llm/clients/openai/client.go
 @@ -1,6 +1,7 @@
@@ -831,7 +824,6 @@ index 100f570..c67fec3 100644
  	return client.remote.Close()
  }
 diff --git a/harness/llm/clients/openai/client_test.go b/harness/llm/clients/openai/client_test.go
-index b469b3e..546447f 100644
 --- a/harness/llm/clients/openai/client_test.go
 +++ b/harness/llm/clients/openai/client_test.go
 @@ -81,3 +81,16 @@ func TestClientCallsResponsesAPI(t *testing.T) {
@@ -853,7 +845,6 @@ index b469b3e..546447f 100644
 +}
 diff --git a/harness/llm/clients/opencodego/client.go b/harness/llm/clients/opencodego/client.go
 new file mode 100644
-index 0000000..998e5e5
 --- /dev/null
 +++ b/harness/llm/clients/opencodego/client.go
 @@ -0,0 +1,64 @@
@@ -922,7 +913,6 @@ index 0000000..998e5e5
 +	return client.remote.Close()
 +}
 diff --git a/harness/llm/clients/openrouter/client.go b/harness/llm/clients/openrouter/client.go
-index 85f339a..9976b5f 100644
 --- a/harness/llm/clients/openrouter/client.go
 +++ b/harness/llm/clients/openrouter/client.go
 @@ -3,6 +3,7 @@ package openrouter
@@ -979,7 +969,6 @@ index 85f339a..9976b5f 100644
  	})
  	if err != nil {
 diff --git a/harness/llm/clients/openrouter/client_test.go b/harness/llm/clients/openrouter/client_test.go
-index 14d49fd..44dcc8a 100644
 --- a/harness/llm/clients/openrouter/client_test.go
 +++ b/harness/llm/clients/openrouter/client_test.go
 @@ -48,11 +48,20 @@ func TestClientCallsResponsesAPI(t *testing.T) {
@@ -1043,7 +1032,6 @@ index 14d49fd..44dcc8a 100644
  	}
  }
 diff --git a/harness/llm/responsesapi/adapter.go b/harness/llm/responsesapi/adapter.go
-index d086b6b..c512d9a 100644
 --- a/harness/llm/responsesapi/adapter.go
 +++ b/harness/llm/responsesapi/adapter.go
 @@ -7,6 +7,7 @@ import (
@@ -1099,7 +1087,6 @@ index d086b6b..c512d9a 100644
  		return llm.Response{}, err
  	}
 diff --git a/harness/settings/default_settings.json b/harness/settings/default_settings.json
-index f6fb211..e0222ba 100644
 --- a/harness/settings/default_settings.json
 +++ b/harness/settings/default_settings.json
 @@ -6,11 +6,17 @@
@@ -1536,7 +1523,6 @@ index f6fb211..e0222ba 100644
    }
  }
 diff --git a/harness/settings/settings_test.go b/harness/settings/settings_test.go
-index 094ac7a..a1efa8e 100644
 --- a/harness/settings/settings_test.go
 +++ b/harness/settings/settings_test.go
 @@ -7,6 +7,7 @@ import (

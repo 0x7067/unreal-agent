@@ -77,7 +77,7 @@
       "status": "unproved",
       "models": [],
       "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed.",
-      "source_sha256": "2d7b8f7a134eac7a02d80a6c7f94516d0fa54ad432171acdab6decc186061cff"
+      "source_sha256": "6fd8631edec5534aaa0193e12d43645e3b65330e5560c11c542526bdae649585"
     },
     "cmd/internal/providers": {
       "status": "unproved",
@@ -154,7 +154,7 @@
     "cmd/unreal-agent-tui": {
       "status": "unproved",
       "models": [],
-      "source_sha256": "7d5e06b6eb16e9ca0ffee6bb1541d3bf3aec948a01544aeac0884c3b31ca152d",
+      "source_sha256": "982ae29038752308d95c79eaf0532a9a2f63aba40c124b81e89dbe8953ba39ef",
       "gap": "No Bend implementation-refinement proof; laws and correspondence remain to be developed."
     },
     "cmd/unreal-agent-tui/internal/filesearch": {
