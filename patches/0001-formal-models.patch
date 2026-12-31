@@ -85759,7 +85759,7 @@ new file mode 100644
 +  Linux-aarch64|Linux-arm64) expected=a9bda9fe79588c0f5ad5a887a8ab11faa65abd93d013b5939ea8ce631056ca1c ;;
 +  Darwin-x86_64) expected=6ddf7f596ae5a90419c76e18e07a222a55bcae0a82975982c15e00eb279f8efe ;;
 +  Darwin-arm64) expected=b48bc8d528202f08e8cc34bdb4789615ab1ff1cc7332ce7ab692584f65bb1702 ;;
-+  MINGW*-x86_64|MSYS*-x86_64|CYGWIN*-x86_64) expected=3d725ad4e7f94450a2ea9040fda8e904764d61ce904249a0679d880aab0794b5 ;;
++  *_NT-*-x86_64) expected=3d725ad4e7f94450a2ea9040fda8e904764d61ce904249a0679d880aab0794b5 ;;
 +  *) echo "No pinned sTLA+ 1.37.0 for $platform" >&2; exit 1 ;;
 +esac
 +
