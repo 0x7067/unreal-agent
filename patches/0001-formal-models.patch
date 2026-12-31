@@ -27,7 +27,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  .../coordinator-dispatch/bend/model.bend      |   173 +
  .../coordinator-dispatch/bend/product.bend    |   343 +
  .../coordinator-dispatch/bend/witnesses.bend  |    45 +
- .../models/coordinator-dispatch/check.sh      |    51 +
+ .../models/coordinator-dispatch/check.sh      |    40 +
  .../models/coordinator-dispatch/fixed.cfg     |     8 +
  .../skip-latest-overlay.cfg                   |     8 +
  .../skip-status-commit.cfg                    |     8 +
@@ -54,7 +54,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  .../formal/models/handoff/lean/lean-toolchain |     1 +
  tools/formal/models/handoff/tla/Handoff.tla   |   421 +
  .../formal/models/handoff/tla/InboxFence.tla  |   140 +
- tools/formal/models/handoff/tla/check.sh      |    83 +
+ tools/formal/models/handoff/tla/check.sh      |    82 +
  .../handoff/tla/handoff-corrected-status.cfg  |     4 +
  .../handoff/tla/handoff-defect-input.cfg      |     4 +
  .../handoff/tla/handoff-defect-status.cfg     |     4 +
@@ -101,7 +101,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  .../formal/models/operations/bend/model.bend  |   136 +
  .../models/operations/bend/product.bend       |   249 +
  .../models/operations/bend/witnesses.bend     |    45 +
- tools/formal/models/operations/check.sh       |    32 +
+ tools/formal/models/operations/check.sh       |    31 +
  tools/formal/models/operations/fixed.cfg      |     7 +
  .../formal/models/operations/legacy-close.cfg |     7 +
  .../formal/models/operations/legacy-spawn.cfg |     7 +
@@ -119,12 +119,13 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  tools/formal/models/review/spec/range.bend    |    39 +
  .../models/review/spec/unsafe-allow.txt       |     1 +
  tools/formal/models/review/spec/witnesses.txt |   121 +
+ tools/formal/models/stla.sh                   |    32 +
  tools/formal/models/taskgraph/Checkpoint.tla  |    63 +
  .../formal/models/taskgraph/ChildRouting.tla  |    33 +
  tools/formal/models/taskgraph/bend/LAWS.bend  |    55 +
  tools/formal/models/taskgraph/bend/PROOF.bend |    58 +
  tools/formal/models/taskgraph/bend/model.bend |   131 +
- tools/formal/models/taskgraph/check.sh        |    48 +
+ tools/formal/models/taskgraph/check.sh        |    47 +
  tools/formal/models/taskgraph/fixed.cfg       |     4 +
  .../formal/models/taskgraph/legacy-claims.cfg |     4 +
  .../models/taskgraph/legacy-concurrency.cfg   |     4 +
@@ -139,7 +140,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  tools/formal/test_scope.py                    |    57 +
  tools/formal/test_verify.py                   |    73 +
  tools/formal/verify.py                        |    79 +
- 133 files changed, 86485 insertions(+)
+ 134 files changed, 86503 insertions(+)
  create mode 100644 LAWS.bend
  create mode 100644 PROOF.bend
  create mode 100644 tools/formal/apienums/check.py
@@ -253,6 +254,7 @@ Adds the Bend/TLA/Lean model tree together with the Python drivers that gate the
  create mode 100644 tools/formal/models/review/spec/range.bend
  create mode 100644 tools/formal/models/review/spec/unsafe-allow.txt
  create mode 100644 tools/formal/models/review/spec/witnesses.txt
+ create mode 100644 tools/formal/models/stla.sh
  create mode 100644 tools/formal/models/taskgraph/Checkpoint.tla
  create mode 100644 tools/formal/models/taskgraph/ChildRouting.tla
  create mode 100644 tools/formal/models/taskgraph/bend/LAWS.bend
@@ -7203,20 +7205,12 @@ diff --git a/tools/formal/models/coordinator-dispatch/check.sh b/tools/formal/mo
 new file mode 100755
 --- /dev/null
 +++ b/tools/formal/models/coordinator-dispatch/check.sh
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,40 @@
 +#!/usr/bin/env bash
-+# No downloads. Only the installed Java/TLC and ordinary shell utilities run.
 +set -euo pipefail
-+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-+root=$(cd -- "$here/../../../.." && pwd)
-+expected=d15655eeaff4b3f7b3d65c46b838bc0f35d131b2ef4b1e473689b62c98d4726f
-+jar=${TLA2TOOLS_JAR:-$root/.tools/tlaplus/tla2tools.jar}
-+jar=$(realpath "$jar")
-+actual=$(sha256sum "$jar" | awk '{print $1}')
-+if [[ "$actual" != "$expected" ]]; then
-+  echo "Refusing unpinned TLC jar: $jar (sha256 $actual; expected $expected)" >&2
-+  exit 1
-+fi
++# shellcheck source=SCRIPTDIR/../stla.sh
++source "$(dirname "${BASH_SOURCE[0]}")/../stla.sh"
++cd "$(dirname "$0")"
 +work=$(mktemp -d "${TMPDIR:-/tmp}/coordinator-dispatch-tlc.XXXXXX")
 +cleanup() {
 +  if [[ "${KEEP_TLC_LOGS:-0}" == 1 ]]; then
@@ -7226,11 +7220,8 @@ new file mode 100755
 +  fi
 +}
 +trap cleanup EXIT
-+cd "$here"
-+echo "TLC jar: $jar"
-+echo "SHA-256: $actual"
 +run() {
-+  java -Xmx256m -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
++  "$stla" -Xmx256m tlc \
 +    -workers 1 -seed 1 -noGenerateSpecTE -metadir "$work/$1-states" \
 +    -config "$1.cfg" CoordinatorDispatch.tla > "$work/$1.log" 2>&1
 +}
@@ -11133,13 +11124,12 @@ diff --git a/tools/formal/models/handoff/tla/check.sh b/tools/formal/models/hand
 new file mode 100755
 --- /dev/null
 +++ b/tools/formal/models/handoff/tla/check.sh
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,82 @@
 +#!/usr/bin/env bash
 +# Bounded TLA+/TLC check of the TUI worker reload/handoff model.
-+# Supply a local tla2tools.jar; this script never downloads or vendors binaries.
 +set -euo pipefail
-+: "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the TLA+ tools jar}"
-+jar=$(realpath "$TLA2TOOLS_JAR")
++# shellcheck source=SCRIPTDIR/../../stla.sh
++source "$(dirname "${BASH_SOURCE[0]}")/../../stla.sh"
 +cd "$(dirname "$0")"
 +work=$(mktemp -d "${TMPDIR:-/tmp}/unreal-handoff-tlc.XXXXXX")
 +trap 'rm -rf "$work"' EXIT
@@ -11147,7 +11137,7 @@ new file mode 100755
 +# Every run is bounded: -workers 1 -seed 1 for determinism, and a hard five
 +# minute wall clock per configuration.
 +run_tlc() { # name module
-+  timeout 300 java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
++  timeout 300 "$stla" -Xmx1g tlc -workers 1 \
 +    -seed 1 -metadir "$work/states-$1" -noGenerateSpecTE -config "$1.cfg" \
 +    "$2.tla" > "$work/$1.log" 2>&1
 +}
@@ -82572,18 +82562,17 @@ diff --git a/tools/formal/models/operations/check.sh b/tools/formal/models/opera
 new file mode 100755
 --- /dev/null
 +++ b/tools/formal/models/operations/check.sh
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,31 @@
 +#!/usr/bin/env bash
 +# Bounded TLA+/TLC check of the operation checkpoint/dispatch model.
-+# Supply a local tla2tools.jar; this script never downloads or vendors binaries.
 +set -euo pipefail
-+: "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the TLA+ tools jar}"
-+jar=$(realpath "$TLA2TOOLS_JAR")
++# shellcheck source=SCRIPTDIR/../stla.sh
++source "$(dirname "${BASH_SOURCE[0]}")/../stla.sh"
 +cd "$(dirname "$0")"
 +work=$(mktemp -d "${TMPDIR:-/tmp}/unreal-operations-tlc.XXXXXX")
 +trap 'rm -rf "$work"' EXIT
 +run_tlc() {
-+  java -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -seed 1 \
++  "$stla" -Xmx512m tlc -workers 1 -seed 1 \
 +    -metadir "$work/states-$1" -noGenerateSpecTE -config "$1.cfg" \
 +    OperationCheckpoint.tla > "$work/$1.log" 2>&1
 +}
@@ -85754,6 +85743,43 @@ new file mode 100644
 +planned_completion_needs_cost
 +planned_completion_needs_valid_plan
 +incomplete_planned_review_no_receipt
+diff --git a/tools/formal/models/stla.sh b/tools/formal/models/stla.sh
+new file mode 100644
+--- /dev/null
++++ b/tools/formal/models/stla.sh
+@@ -0,0 +1,32 @@
++#!/usr/bin/env bash
++# Sourced once by each check. Use the unpacked executable from
++# https://github.com/vjeux/stlaplus/releases/tag/v1.37.0. No downloads.
++# Set STLA to its absolute path, put stla on PATH, or unpack in .tools/.
++stla=${STLA:-$(type -P stla || true)}
++if [[ -z "$stla" ]]; then
++  stla="$(dirname "${BASH_SOURCE[0]}")/../../../.tools/stla/stla"
++fi
++if [[ ! -f "$stla" || ! -x "$stla" ]]; then
++  echo 'Set STLA to the sTLA+ 1.37.0 executable or put stla on PATH.' >&2
++  exit 1
++fi
++stla=$(realpath "$stla")
++if command -v sha256sum >/dev/null; then
++  digest=$(sha256sum < "$stla")
++else
++  digest=$(shasum -a 256 < "$stla")
++fi
++digest=${digest%% *}
++# SHA-256 of the extracted executable, independent of the archive format.
++case "$digest" in
++  fb05e800500e573c900d0da70699359905e5a16b9238f57b459573c026b113be) ;; # Linux x86_64
++  a9bda9fe79588c0f5ad5a887a8ab11faa65abd93d013b5939ea8ce631056ca1c) ;; # Linux arm64
++  6ddf7f596ae5a90419c76e18e07a222a55bcae0a82975982c15e00eb279f8efe) ;; # macOS x86_64
++  b48bc8d528202f08e8cc34bdb4789615ab1ff1cc7332ce7ab692584f65bb1702) ;; # macOS arm64
++  3d725ad4e7f94450a2ea9040fda8e904764d61ce904249a0679d880aab0794b5) ;; # Windows x86_64
++  *)
++    echo "Refusing unpinned sTLA+ executable: $stla (sha256 $digest, expected release 1.37.0)" >&2
++    exit 1
++    ;;
++esac
++echo "sTLA+ 1.37.0: $stla (SHA-256 $digest)"
 diff --git a/tools/formal/models/taskgraph/Checkpoint.tla b/tools/formal/models/taskgraph/Checkpoint.tla
 new file mode 100644
 --- /dev/null
@@ -86123,17 +86149,16 @@ diff --git a/tools/formal/models/taskgraph/check.sh b/tools/formal/models/taskgr
 new file mode 100755
 --- /dev/null
 +++ b/tools/formal/models/taskgraph/check.sh
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,47 @@
 +#!/usr/bin/env bash
-+# Supply a local tla2tools.jar; this script never downloads or vendors binaries.
 +set -euo pipefail
-+: "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the TLA+ tools v1.8.0 jar}"
-+jar=$(realpath "$TLA2TOOLS_JAR")
++# shellcheck source=SCRIPTDIR/../stla.sh
++source "$(dirname "${BASH_SOURCE[0]}")/../stla.sh"
 +cd "$(dirname "$0")"
 +work=$(mktemp -d "${TMPDIR:-/tmp}/unreal-checkpoint-tlc.XXXXXX")
 +trap 'rm -rf "$work"' EXIT
 +run_tlc() {
-+  java -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -seed 1 \
++  "$stla" -Xmx512m tlc -workers 1 -seed 1 \
 +    -metadir "$work/states-$1" -noGenerateSpecTE -config "$1.cfg" \
 +    "${2:-Checkpoint}.tla" > "$work/$1.log" 2>&1
 +}

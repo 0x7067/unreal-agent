@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Supply a local tla2tools.jar; this script never downloads or vendors binaries.
 set -euo pipefail
-: "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the TLA+ tools v1.8.0 jar}"
-jar=$(realpath "$TLA2TOOLS_JAR")
+# shellcheck source=SCRIPTDIR/../stla.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../stla.sh"
 cd "$(dirname "$0")"
 work=$(mktemp -d "${TMPDIR:-/tmp}/unreal-checkpoint-tlc.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 run_tlc() {
-  java -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -seed 1 \
+  "$stla" -Xmx512m tlc -workers 1 -seed 1 \
     -metadir "$work/states-$1" -noGenerateSpecTE -config "$1.cfg" \
     "${2:-Checkpoint}.tla" > "$work/$1.log" 2>&1
 }
