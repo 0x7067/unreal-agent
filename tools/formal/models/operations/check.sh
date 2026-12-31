@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Bounded TLA+/TLC check of the operation checkpoint/dispatch model.
-# Supply a local tla2tools.jar; this script never downloads or vendors binaries.
 set -euo pipefail
-: "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the TLA+ tools jar}"
-jar=$(realpath "$TLA2TOOLS_JAR")
+# shellcheck source=SCRIPTDIR/../stla.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../stla.sh"
 cd "$(dirname "$0")"
 work=$(mktemp -d "${TMPDIR:-/tmp}/unreal-operations-tlc.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 run_tlc() {
-  java -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -seed 1 \
+  "$stla" -Xmx512m tlc -workers 1 -seed 1 \
     -metadir "$work/states-$1" -noGenerateSpecTE -config "$1.cfg" \
     OperationCheckpoint.tla > "$work/$1.log" 2>&1
 }

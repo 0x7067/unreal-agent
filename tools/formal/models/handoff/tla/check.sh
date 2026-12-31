@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Bounded TLA+/TLC check of the TUI worker reload/handoff model.
-# Supply a local tla2tools.jar; this script never downloads or vendors binaries.
 set -euo pipefail
-: "${TLA2TOOLS_JAR:?Set TLA2TOOLS_JAR to the TLA+ tools jar}"
-jar=$(realpath "$TLA2TOOLS_JAR")
+# shellcheck source=SCRIPTDIR/../../stla.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../stla.sh"
 cd "$(dirname "$0")"
 work=$(mktemp -d "${TMPDIR:-/tmp}/unreal-handoff-tlc.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -11,7 +10,7 @@ trap 'rm -rf "$work"' EXIT
 # Every run is bounded: -workers 1 -seed 1 for determinism, and a hard five
 # minute wall clock per configuration.
 run_tlc() { # name module
-  timeout 300 java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
+  timeout 300 "$stla" -Xmx1g tlc -workers 1 \
     -seed 1 -metadir "$work/states-$1" -noGenerateSpecTE -config "$1.cfg" \
     "$2.tla" > "$work/$1.log" 2>&1
 }
